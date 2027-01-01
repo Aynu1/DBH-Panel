@@ -49,9 +49,10 @@
      </Canvas>
      <StackPanel Margin="53,0,0,0" VerticalAlignment="Center">
       <TextBlock Text="ROADSIDE" FontSize="19" FontWeight="Bold" FontStyle="Italic"/>
-      <TextBlock Text="Drive Beyond Horizons  ·  2.3" Style="{StaticResource hint}"/>
+      <TextBlock Text="Drive Beyond Horizons  ·  2.3.1" Style="{StaticResource hint}"/>
      </StackPanel>
      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+      <Button Name="Install" Visibility="Collapsed" Content="Установить" Foreground="{StaticResource green}" Width="110" Height="32" Margin="0,0,8,0"/>
       <Button Name="MapToggle" Content="Поиск авто" Foreground="{StaticResource green}" Width="110" Height="32" Margin="0,0,8,0"/>
       <Button Name="HidePanel" Style="{StaticResource small}" Content="&#xE921;" ToolTip="Свернуть (F8)"/>
       <Button Name="Quit" Style="{StaticResource small}" Content="&#xE8BB;" ToolTip="Закрыть панель"/>

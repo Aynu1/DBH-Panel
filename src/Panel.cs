@@ -53,6 +53,12 @@ partial class Roadside {
         Get<Grid>("Header").MouseLeftButtonDown+=(s,e)=>{if(e.ButtonState==System.Windows.Input.MouseButtonState.Pressed)ui.DragMove();};
         B("HidePanel").Click+=(s,e)=>Minimize();
         B("Quit").Click+=(s,e)=>ui.Close();
+        B("Install").Click+=(s,e)=>{
+            timer.Stop();
+            ui.Hide();
+            if(OfferSetup())ui.Close();
+            else {ui.Show();timer.Start();}
+        };
         ui.PreviewKeyDown+=(s,e)=>{if(e.Key==System.Windows.Input.Key.Escape) Minimize();};
         var stats=Get<Panel>("Stats");
         for(int i=0;i<3;i++){
@@ -139,15 +145,20 @@ partial class Roadside {
         queue=null;
         if(state==reason){Enabled();return;}
         state=reason;
+        SetupButton(reason=="missingmod" || reason=="loader" || reason=="setup" || reason=="noanswer" || reason=="stopped");
         string label="Ожидание мода";
         string info="Если игра уже запущена, дождитесь загрузки мода.";
         switch(reason){
             case "stopped":label="Игра закрыта";info="Запустите Drive Beyond Horizons через Steam."; break;
+            case "setup":label="Установка на этом ПК не найдена";info="Нажмите «Установить», затем запустите игру через Steam.";break;
+            case "missingmod":label="В запущенной игре нет Roadside";info="Сохраните поездку, закройте игру и нажмите «Установить» на этом ПК.";break;
+            case "loader":label="Загрузчик UE4SS неполон или отключён";info="Закройте игру и проверьте установку UE4SS в папке Win64.";break;
+            case "noanswer":label="Нет ответа от мода на этом ПК";info="Дождитесь главного меню. Если ответа нет, перезапустите игру и проверьте ue4ss\\UE4SS.log.";break;
             case "network":label="Старая версия мода";info="Перезапустите игру для кооператива.";break;
             case "select":label="Смена персонажа";info="Обновляю данные…";break;
             case "left":label="Напарник недоступен";info="Возвращаюсь к вашему персонажу.";break;
             case "crowd":label="Больше двух игроков";info="Создайте закрытую сессию на двоих.";break;
-            case "menu":label="Мод подключён  ·  ожидание персонажа";info="Загрузите одиночную игру или создайте сессию на двоих.";break;
+            case "menu":label="Мод подключён  ·  ожидание персонажа";info="Загрузите поездку или присоединитесь к игре друга.";break;
             case "failed":label="Ошибка мода";info="Проверьте журнал ue4ss\\UE4SS.log.";break;
             case "expired":label="Смена сеанса";info="Запрос устарел. Дождитесь обновления показателей.";break;
             case "io":label="Ошибка доступа";info="Нет доступа к папке RoadsideDBH в LocalAppData.";break;
@@ -171,6 +182,7 @@ partial class Roadside {
             else if(hasPeer)Feedback("Выберите напарника или разрешите ему команды в чате.",Dim);
             else Feedback("F8 сворачивает и возвращает панель.",Dim);
         }
+        if(!connected)SetupButton(false);
         connected=true;state="ready";token=data[2];carId=data[10];
         Get<System.Windows.Shapes.Ellipse>("Lamp").Fill=Green;
         T("Connection").Text=role=="guest"?"Кооператив  ·  гость":role=="host"?
@@ -272,10 +284,17 @@ partial class Roadside {
         long now=clock.ElapsedMilliseconds;
         if(now>=nextGame){
             nextGame=now+1800;
+            int previousPid=gamePid;
             gamePid=0;gameWindow=IntPtr.Zero;
             foreach(var p in Process.GetProcessesByName(Game)){
-                using(p){try{gameWindow=p.MainWindowHandle;gamePid=p.Id;}catch(InvalidOperationException){}}
+                using(p){
+                    try{gameWindow=p.MainWindowHandle;gamePid=p.Id;
+                        if(gamePid!=previousPid)gameBin=Path.GetDirectoryName(p.MainModule.FileName);
+                    }catch(InvalidOperationException){gameBin=null;}
+                    catch(System.ComponentModel.Win32Exception){gameBin=null;}
+                }
             }
+            if(previousPid!=gamePid){pending=command=null;nextPoll=0;Offline("wait");}
             if(legacy!=(legacyPid!=0 && gamePid==legacyPid)){
                 legacy=!legacy;
                 folder=legacy?Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ipc"):standardFolder;
@@ -284,7 +303,12 @@ partial class Roadside {
         }
         Keys();
         ShowGuidance();
-        if(gamePid==0){command=pending=null;Offline("stopped");return;}
+        if(gamePid==0){
+            command=pending=null;
+            if(state!="stopped" && state!="setup")
+                Offline(CheckInstallation(gameBin ?? InstalledBin())=="installed"?"stopped":"setup");
+            return;
+        }
         try{
             if(pending!=null){
                 string reply="";
@@ -305,7 +329,7 @@ partial class Roadside {
                     nextPoll=now+(destination!=null?200:ui.WindowState==WindowState.Minimized?2500:mapVisible?450:700);
                 }else if(now-sent>4200){
                     bool action=command!="poll";
-                    pending=command=null;Offline("wait");nextPoll=now+500;
+                    pending=command=null;Offline(NoReply());nextPoll=now+500;
                     if(action)Feedback("Нет ответа. Проверьте результат в игре перед повтором.",Amber);
                 }else return;
             }
@@ -321,10 +345,18 @@ partial class Roadside {
         bool first;
         using(var mutex=new Mutex(true,preview?null:@"Local\RoadsideDBH",out first)){
             if(!first){
+                if(args.Length==1 && args[0]=="--install")
+                    MessageBox.Show("Закройте открытую панель Roadside и повторите установку.");
                 foreach(var p in Process.GetProcessesByName(Process.GetCurrentProcess().ProcessName))
                     if(p.MainWindowHandle!=IntPtr.Zero){ShowWindow(p.MainWindowHandle,9);SetForegroundWindow(p.MainWindowHandle);}
                 return;
             }
+            if(!preview && args.Length==1 && args[0]=="--install"){
+                OfferSetup();
+                return;
+            }
+            if(args.Length==0 && Process.GetProcessesByName(Game).Length==0
+                && CheckInstallation(InstalledBin())!="installed" && OfferSetup())return;
             var app=new Application();
             var panel=new Roadside();
             if(preview){

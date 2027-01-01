@@ -1,4 +1,2 @@
 @echo off
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Install.ps1"
-if errorlevel 1 echo Installation stopped.
-pause
+start "" "%~dp0Roadside.exe" --install

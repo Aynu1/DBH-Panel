@@ -1,5 +1,11 @@
-param([string]$GameDir, [switch]$NoShortcut)
+param([string]$GameDir, [switch]$NoShortcut, [switch]$InteractiveInstall)
 $ErrorActionPreference='Stop'
+trap {
+    if (!$InteractiveInstall) { break }
+    Write-Host $_.Exception.Message -ForegroundColor Red
+    Read-Host 'Установка остановлена. Для выхода нажмите Enter' | Out-Null
+    exit 1
+}
 function Find-DBHGame {
     $steam=(Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
     if (!$steam) { $steam=Join-Path $env:ProgramFiles 'Steam' }
@@ -27,8 +33,9 @@ $shipping=Join-Path $bin 'DriveBeyondHorizons-Win64-Shipping.exe'
 if (!(Test-Path -LiteralPath $shipping -PathType Leaf)) { throw "Не найдена игра в $GameDir" }
 $dest=Join-Path $env:LOCALAPPDATA 'RoadsideDBH'
 $panel=Join-Path $dest 'Roadside.exe'
+$samePanel=(Test-Path -LiteralPath $panel) -and ((Get-FileHash -LiteralPath $panel).Hash -eq (Get-FileHash -LiteralPath "$PSScriptRoot\Roadside.exe").Hash)
 foreach ($p in (Get-Process DriveBeyondHorizons-Win64-Shipping,Roadside -ErrorAction SilentlyContinue)) {
-    if (!$p.Path -or $p.Path -eq $shipping -or $p.Path -eq $panel) { throw 'Перед установкой закройте игру и панель Roadside.' }
+    if (!$p.Path -or $p.Path -eq $shipping -or ($p.Path -eq $panel -and !$samePanel)) { throw 'Перед установкой закройте игру и панель Roadside.' }
 }
 $bundle=Join-Path $PSScriptRoot 'UE4SS_v4.0.0.zip'
 if ((Get-FileHash -LiteralPath $bundle).Hash -ne '251AD0D1381A241750E036F5918CBF2B5D7EC58EBC608CB2DD09D459D0C81E45') {
@@ -78,7 +85,7 @@ Copy-Item -LiteralPath "$PSScriptRoot\main.lua" -Destination $main -Force
 if (!(Test-Path -LiteralPath "$ue\Mods\mods.txt") -or !(Select-String -LiteralPath "$ue\Mods\mods.txt" -Pattern '^\s*Roadside\s*:\s*1')) {
     if (!(Test-Path -LiteralPath "$mod\enabled.txt")) { New-Item -ItemType File -Path "$mod\enabled.txt" | Out-Null }
 }
-Copy-Item -LiteralPath "$PSScriptRoot\Roadside.exe" -Destination $panel -Force
+if (!$samePanel) { Copy-Item -LiteralPath "$PSScriptRoot\Roadside.exe" -Destination $panel -Force }
 if ($fresh) { [IO.File]::Copy("$stage\dwmapi.dll",$proxy,$false) }
 if (!$NoShortcut) {
     $shell=New-Object -ComObject WScript.Shell
@@ -86,9 +93,10 @@ if (!$NoShortcut) {
     $shortcut=$shell.CreateShortcut($link)
     $shortcut.TargetPath=$panel
     $shortcut.WorkingDirectory=$dest
-    $shortcut.Description='Roadside 2.3 • F8 — свернуть и вернуть панель'
+    $shortcut.Description='Roadside 2.3.1 • F8 — свернуть и вернуть панель'
     $shortcut.Save()
 }
+Set-Content -LiteralPath "$dest\game.txt" -Value $bin -Encoding UTF8
 Write-Host "Готово. Запустите игру и откройте Roadside с рабочего стола." -ForegroundColor Green
 Write-Host "Панель — $panel"
 Write-Host "Резервная копия — $backup"

@@ -13,7 +13,24 @@ function Test-PanelButtons([string]$state,[string[]]$active,[string[]]$inactive)
     foreach ($b in $active) { if (!$ui.FindName($b).IsEnabled) {throw "$b disabled in $state"} }
     foreach ($b in $inactive) { if ($ui.FindName($b).IsEnabled) {throw "$b enabled in $state"} }
 }
+# Simulate a live game without a mod, with no reads or writes to live IPC files.
+$temp=Join-Path $root ('dev\offline-'+[guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $temp | Out-Null
+$t.GetField('folder',$flags).SetValue($obj,[string]$temp)
+$t.GetField('gameBin',$flags).SetValue($obj,[string]$temp)
+$t.GetField('nextGame',$flags).SetValue($obj,[long]::MaxValue)
+$t.GetField('gamePid',$flags).SetValue($obj,1)
+$t.GetField('pending',$flags).SetValue($obj,'test')
+$t.GetField('command',$flags).SetValue($obj,'poll')
+$t.GetField('sent',$flags).SetValue($obj,[long]-5000)
+$t.GetMethod('Tick',$flags).Invoke($obj,@())
+if($t.GetField('state',$flags).GetValue($obj) -ne 'missingmod'){throw 'Poll timeout did not identify a missing mod'}
+foreach ($reason in 'missingmod','setup','loader','noanswer') {
+    Test-PanelButtons "t|$reason" @('Install') @('Share','Boxes','Plus')
+    if($ui.FindName('Install').Visibility -ne 'Visible' -or $ui.FindName('MapToggle').Visibility -ne 'Collapsed'){throw "No setup button for $reason"}
+}
 Test-PanelButtons 't|ready|1|85|50|100|100|Lada_C|0|0|88|host|1|0|0|0' @('Friend','Share','Plus','Bring','All') @('Self','Fuel','Boxes','Cargo','UndoBoxes')
+if($ui.FindName('Install').Visibility -ne 'Collapsed' -or $ui.FindName('MapToggle').Visibility -ne 'Visible'){throw 'Connection did not restore navigation'}
 Test-PanelButtons 't|ready|1-23|85|50|100|100|-|0|0|0|solo|0|0|0|0|-:-:-:0' @('Boxes') @('Cargo','UndoBoxes')
 Test-PanelButtons 't|parcels:18:18|1-23|85|50|100|100|-|0|0|0|solo|0|0|0|0|-:-:-:1' @('Boxes','UndoBoxes') @('Cargo')
 if (!$ui.FindName('Feedback').Text.Contains('18')) {throw 'Missing parcel count'}
