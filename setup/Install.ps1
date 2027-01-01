@@ -86,7 +86,7 @@ if (!$NoShortcut) {
     $shortcut=$shell.CreateShortcut($link)
     $shortcut.TargetPath=$panel
     $shortcut.WorkingDirectory=$dest
-    $shortcut.Description='Roadside 2.1 • F8 — свернуть и вернуть панель'
+    $shortcut.Description='Roadside 2.2 • F8 — свернуть и вернуть панель'
     $shortcut.Save()
 }
 Write-Host "Готово. Запустите игру и откройте Roadside с рабочего стола." -ForegroundColor Green

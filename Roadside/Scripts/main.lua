@@ -339,6 +339,91 @@ local function command(l,c,action,n,id,friend)
     end
     return execute(c,action,n)
 end
+-- Navigation is local, even while the host is looking at the guest's stats.
+-- Only copy numbers and names. Never retain actor references across a scan.
+local function managerRoads(manager,out)
+    if not valid(manager) then return end
+    local segments=manager.RepSplineComponents
+    for i=1,math.min(#segments,128) do
+        local s=segments[i]
+        local points=s.RepSplinePoints
+        for k=1,math.min(#points-1,16) do
+            local a,b=points[k],points[k+1]
+            local p,q,u,v=a.Location,b.Location,a.Tangent,b.Tangent
+            out[#out+1]=string.format("R,%d,%d,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f",
+                s.SplineIndex,k,p.X,p.Y,q.X,q.Y,u.X,u.Y,v.X,v.Y)
+        end
+    end
+end
+local function roadData(l,out)
+    local first=#out
+    local state=FindFirstOf("PRRoadState")
+    if valid(state) and same(state:GetWorld(),l.world) then pcall(managerRoads,state.RoadManager,out) end
+    if #out>first then return end
+    -- Some clients have only the streamed road meshes. Their local endpoints
+    -- and tangents use the component's basis, including its world rotation.
+    for _,road in ipairs(FindAllOf("PRRoad") or {}) do
+        if valid(road) and same(road:GetWorld(),l.world) and road.IsRoadInitialized then
+            local pieces=road.SplineMeshComponents
+            for k=1,#pieces do
+                local mesh=pieces[k]
+                if valid(mesh) then
+                    local o=mesh:K2_GetComponentLocation()
+                    local x,y,z=mesh:GetForwardVector(),mesh:GetRightVector(),mesh:GetUpVector()
+                    local scale=mesh:K2_GetComponentScale()
+                    local function transform(v)
+                        local a,b,c=v.X*scale.X,v.Y*scale.Y,v.Z*scale.Z
+                        return a*x.X+b*y.X+c*z.X,a*x.Y+b*y.Y+c*z.Y
+                    end
+                    local ax,ay=transform(mesh:GetStartPosition())
+                    local bx,by=transform(mesh:GetEndPosition())
+                    local ux,uy=transform(mesh:GetStartTangent())
+                    local vx,vy=transform(mesh:GetEndTangent())
+                    out[#out+1]=string.format("R,%d,%d,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f",
+                        road.RoadIndex,k,o.X+ax,o.Y+ay,o.X+bx,o.Y+by,ux,uy,vx,vy)
+                end
+            end
+        end
+    end
+end
+local function navCar(l,car,out)
+    if not vehicle(car) or not same(car:GetWorld(),l.world) then return end
+    local model=class(car)
+    if not model:match("^[%w_]+$") or model:lower():find("trailer",1,true) then return end
+    local key=tostring(car:GetAddress())
+    local function usedBy(pc)
+        return valid(pc) and (same(pc.Vehicle,car) or same(pc.LastCarDrive,car)
+            or same(tracked[pc:GetAddress()],car))
+    end
+    -- On the host the starting/garage vehicle has no procedural spawn seed.
+    -- Seed is not replicated, so clients must use the occupancy checks instead.
+    local busy=(l.role~="guest" and car.Seed==0) or usedBy(l.pc) or usedBy(l.peer) or valid(car.Driver) or valid(car.PlayerState)
+        or car.bHidden or valid(car.NetworkTowHitch) or valid(car.NetworkTrailerHitch)
+    if not busy then
+        local seats=car.Seats
+        for i=1,#seats do
+            local seat=valid(seats[i]) and seats[i].AttachedCarEquipableActor
+            if valid(seat) and valid(seat.PlayerOnSeat) then busy=true;break end
+        end
+    end
+    local pos=car:K2_GetActorLocation()
+    out[#out+1]=string.format("%s,%s,%s,%d,%.0f,%.0f",busy and "X" or "V",key,model,car.Seed or 0,pos.X,pos.Y)
+end
+local function navigation(l)
+    local pc=l.pc
+    local riding=vehicle(pc.Vehicle)
+    local source=riding and pc.Vehicle or pc.PlayerControlled
+    if not valid(source) then return "-" end
+    local pos=source:K2_GetActorLocation()
+    local yaw=riding and source:K2_GetActorRotation().Yaw or pc:GetControlRotation().Yaw
+    local out={string.format("N,%s,%.0f,%.0f,%.1f",tostring(l.world:GetAddress()),pos.X,pos.Y,yaw)}
+    local cars=l.gs.Vehicles
+    if not cars or #cars==0 then cars=FindAllOf("AVS_Template_Vehicle_C") or {} end
+    for i=1,math.min(#cars,256) do pcall(navCar,l,cars[i],out) end
+    -- Route guidance can still use the bearing when the road isn't streamed in.
+    pcall(roadData,l,out)
+    return table.concat(out,";")
+end
 local function handle(time,token,action,n,vehicleId,target,id)
     if math.abs(os.time()-tonumber(time))>3 then return "expired" end
     local l,reason=lobby()
@@ -364,10 +449,15 @@ local function handle(time,token,action,n,vehicleId,target,id)
     local protected=s.NoHunger and s.NoThirst and s.NoLife
     if l.role=="guest" then protected=guestProtection end
     local readOK,summary=pcall(condition,c.car)
-    return table.concat({status,c.token,percent("Life"),percent("Hunger"),percent("Thirst"),
+    local response=table.concat({status,c.token,percent("Life"),percent("Hunger"),percent("Thirst"),
         c.wallet and math.floor(c.wallet.Money) or "-",c.car and class(c.car) or "-",
         c.inside and 1 or 0,protected and 1 or 0,carId,l.role,l.peer and 1 or 0,
         channel and 1 or 0,pending and 1 or 0,friend and 1 or 0,readOK and summary or "-"},"|")
+    if action=="poll" and n=="22001" then
+        local ok,snapshot=pcall(navigation,l)
+        return response.."|"..(ok and snapshot or "-")
+    end
+    return response
 end
 
 local function logError(err)
@@ -418,4 +508,4 @@ LoopInGameThreadWithDelay(160,function()
         if not good then logError(why) end
     end
 end)
-print("[Roadside] Co-op 2.1 ready\n")
+print("[Roadside] Co-op 2.2 ready\n")

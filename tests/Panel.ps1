@@ -23,3 +23,36 @@ Test-PanelButtons 't|ready|3|55|44|33|50|Lada_C|1|0|88|guest|0|1|0|0' @('Plus','
 Test-PanelButtons 't|waiting|3|55|44|33|50|Lada_C|1|0|88|guest|0|1|1|0' @() @('All','Fuel','Repair','Plus')
 Test-PanelButtons 't|crowd' @() @('Self','Friend','Share','All','Fuel','Plus')
 'UI checks passed'
+$t.GetMethod('ToggleMap',$flags).Invoke($obj,@())
+$base='t|ready|22-123-456|90|75|100|100|Lada_C|1|0|88|solo|0|0|0|0|100:4:0|'
+$origin='N,123,0,0,0'
+$target='V,55,GolfCar_C,877,50000,5000'
+$road='R,1,1,0,0,50000,0,50000,40000,50000,-40000'
+function Update-TestMap([string]$sample){
+    Test-PanelButtons ($base+$sample) @('All') @('Friend')
+}
+Update-TestMap "$origin;$target;$road"
+$list=$ui.FindName('Destinations').Children
+if($list.Count -ne 1) {throw 'Expected one destination'}
+$click=[Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent)
+$list[0].RaiseEvent($click)
+function Get-TestRoute {
+    $t.GetMethod('RouteTo',$flags).Invoke($obj,@([Windows.Point]::new(500,50)))
+}
+$route=Get-TestRoute
+# Integrating (500t,400t(1-t)) to the nearest exit and adding the final leg gives 559.52 m.
+if(!$route.Road -or $route.Path.Count -lt 20 -or [Math]::Abs($route.Length-559.52) -gt 1 -or $route.Angle -le 0){throw 'Road geometry or right bearing is wrong'}
+if(!$ui.FindName('StopRoute').IsEnabled -or !$ui.FindName('RouteTitle').Text.Contains('Golf')){throw 'Destination not selected'}
+Update-TestMap "$origin;$road"
+if($list.Count -ne 1 -or $t.GetField('destination',$flags).GetValue($obj).Live){throw 'Unloaded vehicle not marked as last known'}
+Update-TestMap "N,123,49700,5000,180;$target;$road"
+if(!(Get-TestRoute).Arrived){throw 'Failed to detect arrival'}
+Update-TestMap "N,123,49700,5000,180;X,55,GolfCar_C,877,50000,5000;$road"
+if($list.Count -or $ui.FindName('StopRoute').IsEnabled){throw 'Occupied vehicle still targeted'}
+Update-TestMap "N,222,0,0,90;$target"
+if((Get-TestRoute).Road -or (Get-TestRoute).Angle -ge 0){throw 'Road cache leaked between worlds or left bearing wrong'}
+Update-TestMap "N,222,0,0,90;$target;R,0,1,0,0,10000,0,10000,0,10000,0;R,5,1,40000,0,50000,0,10000,0,10000,0"
+if((Get-TestRoute).Road){throw 'Route crossed a gap in the road'}
+Update-TestMap 'N,223,0,0,0'
+if($list.Count){throw 'Stale vehicle in new world'}
+'Navigation, road geometry, arrival, bearings and map cache passed'

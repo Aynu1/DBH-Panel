@@ -13,6 +13,7 @@
 !/src/
 /src/*
 !/src/Panel.cs
+!/src/Navigation.cs
 !/src/Panel.xaml
 !/setup/
 /setup/*

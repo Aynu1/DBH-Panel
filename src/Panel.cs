@@ -14,7 +14,7 @@ using System.Windows.Threading;
 using System.Windows.Media.Imaging;
 using System.Reflection;
 
-class Roadside {
+partial class Roadside {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
@@ -69,6 +69,7 @@ class Roadside {
         B("Self").Click+=(s,e)=>SelectTarget(false);
         B("Friend").Click+=(s,e)=>SelectTarget(true);
         foreach(var b in actions)b.Click+=Click;
+        InitNavigation();
         Offline("wait");
         timer.Interval=TimeSpan.FromMilliseconds(50);
         timer.Tick+=(s,e)=>Tick();
@@ -124,6 +125,7 @@ class Roadside {
     }
     void Offline(string reason){
         connected=false;
+        if(reason!="select")ClearNavigation(reason);
         friend=hasPeer=shared=waiting=false;role="solo";
         token=carId="0";
         queue=null;
@@ -152,7 +154,7 @@ class Roadside {
     }
     void Update(string[] data){
         if(legacy && data.Length==11)data=data.Concat(new[]{"solo","0","0","0","0"}).ToArray();
-        if(data.Length!=16 && data.Length!=17){Offline(data.Length>1?data[1]:"failed");return;}
+        if(data.Length<16 || data.Length>18){Offline(data.Length>1?data[1]:"failed");return;}
         bool changed=!connected || token!=data[2] || shared!=(data[13]=="1");
         role=data[11];hasPeer=data[12]=="1";shared=data[13]=="1";waiting=data[14]=="1";friend=data[15]=="1";
         if(changed){
@@ -178,7 +180,7 @@ class Roadside {
         string model=data[7];
         if(model.EndsWith("_C"))model=model.Substring(0,model.Length-2);
         string name=car?model.Replace("CarNew","").Replace("BP_","").Replace("_"," "):"Не выбрана";
-        var details=data.Length==17?data[16].Split(':'):new string[0];
+        var details=data.Length>=17?data[16].Split(':'):new string[0];
         canSupply=true;
         int fitted,missing;
         if(car && details.Length==3 && int.TryParse(details[1],out fitted) && int.TryParse(details[2],out missing)){
@@ -187,6 +189,7 @@ class Roadside {
         }
         T("Car").Text=name;
         T("Car").ToolTip=name;
+        if(data.Length==18)ReadNavigation(data[17]);
         T("CarHint").Text=!car?(friend?"Пусть напарник сядет за руль нужной машины.":"Сядьте за руль нужной машины хотя бы один раз."):inside?"Для перемещения сначала выйдите из машины.":"Для вызова оставьте 7 м впереди. Заправка — за рулём.";
         Enabled();
         string[] code=data[1].Split(':');
@@ -240,7 +243,7 @@ class Roadside {
     string FileAt(string file){return Path.Combine(folder,file);}
     void Send(string act,long now){
         string id=Guid.NewGuid().ToString("N");
-        string data=string.Join("|",id,DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(),token,act,amount.ToString(),carId);
+        string data=string.Join("|",id,DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(),token,act,act=="poll"?"22001":amount.ToString(),carId);
         if(!legacy)data+=friend?"|1":"|0";
         File.WriteAllText(FileAt("temp"),data);
         File.Delete(FileAt("request"));File.Move(FileAt("temp"),FileAt("request"));
@@ -261,6 +264,7 @@ class Roadside {
             }
         }
         Keys();
+        ShowGuidance();
         if(gamePid==0){command=pending=null;Offline("stopped");return;}
         try{
             if(pending!=null){
@@ -273,12 +277,13 @@ class Roadside {
                 }
                 if(reply.StartsWith(pending+"|",StringComparison.Ordinal) && reply.EndsWith("\n",StringComparison.Ordinal)){
                     string previous=token,oldCar=carId;
+                    if(command=="poll" && reply.Split('|').Length==17)ClearNavigation("upgrade");
                     command=pending=null;
                     Update(reply.TrimEnd().Split('|'));
                     if(queue!=null && (previous!=token || oldCar!=carId)){
                         queue=null;Feedback("Состояние изменилось. Проверьте данные.",Amber);Enabled();
                     }
-                    nextPoll=now+700;
+                    nextPoll=now+(destination!=null?200:ui.WindowState==WindowState.Minimized?2500:mapVisible?450:700);
                 }else if(now-sent>4200){
                     bool action=command!="poll";
                     pending=command=null;Offline("wait");nextPoll=now+500;
@@ -286,7 +291,7 @@ class Roadside {
                 }else return;
             }
             if(queue!=null)Send(queue,now);
-            else if(ui.WindowState!=WindowState.Minimized && now>=nextPoll)Send("poll",now);
+            else if(now>=nextPoll)Send("poll",now);
         }catch(Exception ex){
             if(!(ex is IOException || ex is UnauthorizedAccessException))throw;
             Offline("io");pending=command=null;nextPoll=now+1500;
@@ -306,9 +311,9 @@ class Roadside {
             if(preview){
                 panel.Update("test|ready|1|100|74|54|500|LadaCarNew_C|0|0|1|host|1|1|0|0".Split('|'));
                 var view=panel.ui.Content as FrameworkElement;
-                var size=new Size(446,674);
+                var size=new Size(446,712);
                 view.Measure(size);view.Arrange(new Rect(size));view.UpdateLayout();
-                var bmp=new RenderTargetBitmap(446,674,96,96,PixelFormats.Pbgra32);
+                var bmp=new RenderTargetBitmap(446,712,96,96,PixelFormats.Pbgra32);
                 bmp.Render(view);
                 var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));
                 using(var fs=File.Create(args[1]))png.Save(fs);

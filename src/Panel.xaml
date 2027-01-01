@@ -49,10 +49,10 @@
      </Canvas>
      <StackPanel Margin="53,0,0,0" VerticalAlignment="Center">
       <TextBlock Text="ROADSIDE" FontSize="19" FontWeight="Bold" FontStyle="Italic"/>
-      <TextBlock Text="Drive Beyond Horizons  ·  2.1" Style="{StaticResource hint}"/>
+      <TextBlock Text="Drive Beyond Horizons  ·  2.2" Style="{StaticResource hint}"/>
      </StackPanel>
      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-      <TextBlock Text="F8" Style="{StaticResource hint}" VerticalAlignment="Center" Margin="0,0,7,0"/>
+      <Button Name="MapToggle" Content="Поиск авто" Foreground="{StaticResource green}" Width="110" Height="32" Margin="0,0,8,0"/>
       <Button Name="HidePanel" Style="{StaticResource small}" Content="&#xE921;" ToolTip="Свернуть (F8)"/>
       <Button Name="Quit" Style="{StaticResource small}" Content="&#xE8BB;" ToolTip="Закрыть панель"/>
      </StackPanel>
@@ -61,6 +61,7 @@
      <Ellipse Name="Lamp" Width="8" Height="8" Fill="#FFC875" Margin="0,0,8,0"/>
      <TextBlock Name="Connection" Text="Подключение к игре…" Foreground="{StaticResource dim}" VerticalAlignment="Center" FontSize="13"/>
     </StackPanel>
+    <StackPanel Name="ControlsPage">
     <Grid Margin="0,6,0,0" Height="32">
      <Button Name="Self" Height="32" Content="Я" Width="62" HorizontalAlignment="Left"/>
      <Button Name="Friend" Height="32" Content="Напарник" Width="122" HorizontalAlignment="Left" Margin="68,0,0,0"
@@ -113,6 +114,36 @@
      </StackPanel>
     </Border>
     <TextBlock Name="Feedback" Text="F8 сворачивает и возвращает панель." TextWrapping="Wrap" Foreground="{StaticResource dim}" Margin="3,13,3,0" FontSize="13"/>
+    </StackPanel>
+    <StackPanel Name="MapPage" Visibility="Collapsed">
+     <Grid Margin="2,9,2,9">
+      <TextBlock Style="{StaticResource section}" Text="Свободные машины"/>
+      <TextBlock Name="FoundCount" Style="{StaticResource hint}" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+     </Grid>
+     <Border CornerRadius="10" Background="#18222D" ClipToBounds="True">
+      <Canvas Name="RoadCanvas" Width="410" Height="230" ClipToBounds="True"/>
+     </Border>
+     <Grid Margin="3,7,3,0">
+      <TextBlock Name="MapLegend" Style="{StaticResource hint}" Text="▲ Вы    ● Машина    ○ Последнее место"/>
+      <TextBlock Name="MapScale" Style="{StaticResource hint}" HorizontalAlignment="Right"/>
+     </Grid>
+     <Border Style="{StaticResource card}" Height="80">
+      <Grid>
+       <StackPanel VerticalAlignment="Center" Width="261" HorizontalAlignment="Left">
+        <TextBlock Name="RouteTitle" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource green}" TextTrimming="CharacterEllipsis"/>
+        <TextBlock Name="Instruction" Margin="0,4,0,0" Style="{StaticResource hint}" TextWrapping="Wrap"/>
+       </StackPanel>
+       <Button Name="StopRoute" Width="100" Height="34" HorizontalAlignment="Right" Content="Завершить"/>
+      </Grid>
+     </Border>
+     <Grid Height="170" Margin="0,9,0,0">
+      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+       <StackPanel Name="Destinations"/>
+      </ScrollViewer>
+      <TextBlock Name="NoCars" Style="{StaticResource hint}" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="20,0"/>
+     </Grid>
+     <TextBlock Text="F8 — свернуть панель и оставить подсказки поверх игры" Style="{StaticResource hint}" HorizontalAlignment="Center" Margin="0,10,0,0"/>
+    </StackPanel>
    </StackPanel>
   </Viewbox>
  </Border>

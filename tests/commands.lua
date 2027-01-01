@@ -204,3 +204,34 @@ assert(reply:match("|host|1|0|0|0|100:1:3$"))
 state.PlayerArray={mine}
 run("poll","left",0,0,0,1)
 print("Roadside solo, host, guest, chat and disconnect tests passed")
+local function parked(name,seed)
+    return object{name=name,Seed=seed,Seats={},IsA=car.IsA,GetWorld=car.GetWorld,
+        K2_GetActorLocation=function()return {X=seed*1000,Y=35,Z=25}end}
+end
+local own=parked("LadaCarNew_C",0)
+local golf=parked("GolfCar_C",1)
+local uaz=parked("UAZCar_C",2)
+local taken=parked("Other_C",3)
+taken.Seats={object{AttachedCarEquipableActor=object{PlayerOnSeat=peer.PlayerControlled}}}
+local driver=parked("Occupied_C",4)
+driver.Driver=peer.PlayerControlled
+pc.LastCarDrive=own
+pc.Vehicle=own
+own.K2_GetActorRotation=function()return {Yaw=45}end
+state.Vehicles={own,golf,uaz,taken,driver,parked("Trailer_C",6),parked("StartCar_C",0)}
+local road=object{GetWorld=car.GetWorld,RoadManager=object{RepSplineComponents={
+    {SplineIndex=7,RepSplinePoints={{Location={X=12,Y=0},Tangent={X=150,Y=25}},
+        {Location={X=145,Y=90},Tangent={X=122,Y=32}}}}}}}
+function FindFirstOf(name)if name=="PRRoadState" then return road end end
+run("poll","ready",22001)
+assert(reply:match("|N,%d+,0,35,45%.0;") and reply:match(";R,7,1,12,0,145,90,150,25,122,32"))
+assert(reply:match(";V,%d+,UAZCar_C,2,2000,35") and reply:match(";V,%d+,GolfCar_C,1,1000,35"))
+assert(reply:match(";X,%d+,LadaCarNew_C") and reply:match(";X,%d+,Other_C") and reply:match(";X,%d+,Occupied_C"))
+assert(not reply:find("Trailer_C"))
+assert(reply:match(";X,%d+,StartCar_C"))
+pc.Vehicle=nil
+road.RoadManager.RepSplineComponents={}
+run("poll","ready",22001)
+assert(reply:match("|N,%d+,10,20,90%.0;") and reply:match(";X,%d+,LadaCarNew_C"))
+assert(not reply:match(";R,"))
+print("Vehicle filtering, road coordinates and on-foot navigation passed")
