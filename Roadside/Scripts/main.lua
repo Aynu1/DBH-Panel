@@ -19,7 +19,9 @@ local function localPC()
     if valid(pc) and class(pc)=="PlayerControllerBase_C" and pc:IsLocalPlayerController() then return pc end
 end
 local room, channel, cursor, seen, pending, received, guestProtection, tracked
+local deliveries
 local function reset(key)
+    deliveries={}
     room,channel,cursor,seen,pending,received,guestProtection,tracked=key,nil,0,{},nil,nil,false,{}
 end
 reset()
@@ -73,7 +75,7 @@ local function context(l,friend)
     if not vehicle(car) or not same(car:GetWorld(),l.world) then car=nil end
     return {pc=pc, player=player, stats=stats, wallet=valid(wallet) and wallet or nil,
         car=car, inside=inside, token=table.concat({session,l.world:GetAddress(),player:GetAddress(),
-            l.other and l.other:GetAddress() or 0,friend and 1 or 0},"-")}
+            l.other and l.other:GetAddress() or 0,friend and 1 or 0,23},"-")}
 end
 
 local function restore(s,key)
@@ -195,6 +197,157 @@ local function bring(c)
     return "brought"
 end
 
+-- Parcels have a separate, physics-driven mesh. Only keep plain coordinates
+-- and identity checks for undo, never references to actors from a previous tick.
+local function point(p) return {X=p.X,Y=p.Y,Z=p.Z} end
+local function planar(a,b) return (a.X-b.X)^2+(a.Y-b.Y)^2 end
+local function near(a,b,r) return planar(a,b)+(a.Z-b.Z)^2<=r*r end
+local function loose(box,c)
+    local last=box["As Player Controller Base"]
+    -- FromShop is transient. Restored orders can retain only their item key.
+    return (box.FromShop or (box.IsFromSave and (valid(box.CarClassToSpawn)
+            or (box.Key and str(box.Key)~="None" and str(box.Key)~=""))))
+        and not (box.Wraped or box.IsActive or box.IsFinish or box.bHidden or box["Is Burned"])
+        and not (box.isAttached or box.WaitInVehicle or box.FromInventory or valid(box.VehicleAttached)
+            or valid(box.LastInventoryComponent) or valid(box:GetAttachParentActor()) or valid(box:GetOwner()))
+        and box.StateItem.IsHandleInHand_7_C45BD2CA48BA72125BF615B4BF940155==false
+        and not same(c.pc.ItemBaseInHand,box) and not same(c.player.ItemEquiped,box)
+        and (not valid(last) or same(last,c.pc))
+        and (not valid(box.LastPlayerState) or same(box.LastPlayerState,c.pc.PlayerState))
+end
+local function relocate(entry,dest)
+    local box,mesh=entry.box,entry.mesh
+    local root=point(box:K2_GetActorLocation())
+    local function place(a,b)
+        box:K2_SetActorLocation(a,false,{},true)
+        mesh:K2_SetWorldLocation(b,false,{},true)
+        return near(mesh:K2_GetComponentLocation(),b,10) and near(box:K2_GetActorLocation(),a,10)
+    end
+    local ok,moved=pcall(place,dest,dest)
+    if not ok or not moved then
+        pcall(place,root,entry.pos)
+        return false
+    end
+    pcall(function()
+        local none=FName("None")
+        if mesh:IsSimulatingPhysics(none) then
+            local zero={X=0,Y=0,Z=0}
+            mesh:SetPhysicsLinearVelocity(zero,false,none)
+            mesh:SetPhysicsAngularVelocityInDegrees(zero,false,none)
+            mesh:WakeAllRigidBodies()
+        end
+    end)
+    pcall(function() box:FlushNetDormancy() end)
+    pcall(function() box:ForceNetUpdate() end)
+    return true
+end
+-- Trace down from above each slot. Reject steep slopes, drop-offs and high obstacles.
+local function landing(player,p)
+    local top={X=p.X,Y=p.Y,Z=p.Z+80}
+    local bottom={X=p.X,Y=p.Y,Z=p.Z-200}
+    local hit,color={},{R=0,G=0,B=0,A=0}
+    if not UE.GetKismetSystemLibrary():LineTraceSingle(player,top,bottom,0,false,{},0,hit,true,color,color,0) then
+        return false
+    end
+    if hit.bStartPenetrating or hit.ImpactNormal.Z<0.82 or hit.ImpactPoint.Z>p.Z-10 then return false end
+    p.Z=hit.ImpactPoint.Z+50
+    return true
+end
+local function parcels(l,c,action)
+    if l.role=="guest" then return "hostonly" end
+    if c.stats.IsDead or c.stats.IsDying then return "dead" end
+    local key=c.player:GetAddress()
+    local undo=action=="unboxmove" and deliveries[key]
+    if action=="unboxmove" and not undo then return "noundo" end
+    local cargo=action=="cargo"
+    if cargo and not c.car then return "nocar" end
+    if c.inside and not cargo and not undo then return "exit" end
+    local target=cargo and c.car or c.player
+    local origin=point(target:K2_GetActorLocation())
+    if cargo then
+        local v=c.car:GetVelocity()
+        if v.X^2+v.Y^2+v.Z^2>30^2 then return "park" end
+    end
+    local candidates,blocked={},{}
+    local function obstacle(pos,r)
+        blocked[#blocked+1]={pos=point(pos),radius=r}
+    end
+    local function inspect(box)
+        if not valid(box) or class(box)~="BP_eBayColis_C" or box:IsActorBeingDestroyed()
+            or not same(box:GetWorld(),l.world) then return end
+        local mesh=box.RootMeshComponent
+        if not valid(mesh) then return end
+        local pos=point(mesh:K2_GetComponentLocation())
+        local addr=box:GetAddress()
+        local old=undo and undo[addr]
+        local d=planar(origin,pos)
+        if d<1000^2 then obstacle(pos,100) end
+        if undo then
+            if not old or old.id~=box.ID or not near(pos,old.drop,160) then return end
+        elseif d<800^2 or d>10000^2 or math.abs(origin.Z-pos.Z)>1200 then return end
+        if not loose(box,c) then return end
+        candidates[#candidates+1]={box=box,mesh=mesh,pos=pos,d=d,addr=addr,id=box.ID,old=old}
+    end
+    local errors=0
+    for _,box in ipairs(FindAllOf("BP_eBayColis_C") or {}) do
+        local ok,err=pcall(inspect,box)
+        if not ok then
+            if errors==0 then print("[Roadside] Parcel inspection: "..tostring(err).."\n") end
+            errors=errors+1
+        end
+    end
+    if #candidates==0 then
+        if errors>0 then return "boxerror" end
+        return undo and "noundo" or "noboxes"
+    end
+    table.sort(candidates,function(a,b) return a.d<b.d end)
+    local slots={}
+    if not undo then
+        for _,pc in ipairs({l.pc,l.peer}) do
+            if valid(pc.PlayerControlled) then obstacle(pc.PlayerControlled:K2_GetActorLocation(),130) end
+            if vehicle(pc.LastCarDrive) then obstacle(pc.LastCarDrive:K2_GetActorLocation(),300) end
+        end
+        local cars=l.gs.Vehicles or {}
+        for i=1,#cars do
+            if vehicle(cars[i]) then obstacle(cars[i]:K2_GetActorLocation(),300) end
+        end
+        local yaw=math.rad(cargo and c.car:K2_GetActorRotation().Yaw or c.pc:GetControlRotation().Yaw)
+        local x,y=math.cos(yaw),math.sin(yaw)
+        for row=0,4 do
+            for _,col in ipairs({0,-1,1,-2,2,-3,3}) do
+                local f=cargo and col*105 or 170+row*105
+                local r=cargo and 320+row*105 or col*105
+                local p={X=origin.X+x*f-y*r,Y=origin.Y+y*f+x*r,Z=origin.Z+(cargo and 85 or -20)}
+                local free=planar(origin,p)<780^2
+                for _,b in ipairs(blocked) do
+                    if planar(p,b.pos)<b.radius^2 then free=false;break end
+                end
+                if free and #slots<math.min(24,#candidates) and landing(c.player,p) then slots[#slots+1]=p end
+            end
+        end
+        if #slots==0 then return "nospace" end
+    end
+    local moved,total,history=0,0,{}
+    for _,entry in ipairs(candidates) do
+        if undo or planar(entry.pos,candidates[1].pos)<=700^2 then
+            total=total+1
+            local dest=undo and entry.old.pos or slots[moved+1]
+            if dest and moved<24 then
+                local ok,done=pcall(relocate,entry,dest)
+                if ok and done then
+                    moved=moved+1
+                    history[entry.addr]={pos=entry.pos,drop=dest,id=entry.id}
+                    if undo then undo[entry.addr]=nil end
+                end
+            end
+        end
+    end
+    if moved==0 then return "boxerror" end
+    if not undo then deliveries[key]=history
+    elseif not next(undo) then deliveries[key]=nil end
+    return table.concat({undo and "returned" or "parcels",moved,total},":")
+end
+
 local function apply(c,action,n)
     local s=c.stats
     if s.IsDead or s.IsDying then return "dead" end
@@ -233,7 +386,7 @@ end
 -- carry a target object, money amount, file path, address, or executable text.
 local allowed={life=true,food=true,water=true,all=true,protect=true,normal=true,
     service=true,bring=true,fuel=true,spares=true}
-local vehicleAction={service=true,bring=true,fuel=true,spares=true}
+local vehicleAction={service=true,bring=true,fuel=true,spares=true,cargo=true}
 local function execute(c,action,n)
     local result=apply(c,action,n)
     if action~="money" then
@@ -327,6 +480,9 @@ local function command(l,c,action,n,id,friend)
     if action=="money" then
         if friend then return "wallet" end
         return execute(c,action,n)
+    end
+    if action=="boxes" or action=="cargo" or action=="unboxmove" then
+        return parcels(l,c,action)
     end
     if not allowed[action] then return "invalid" end
     if l.role=="guest" then
@@ -449,10 +605,12 @@ local function handle(time,token,action,n,vehicleId,target,id)
     local protected=s.NoHunger and s.NoThirst and s.NoLife
     if l.role=="guest" then protected=guestProtection end
     local readOK,summary=pcall(condition,c.car)
+    if not readOK or summary=="-" then summary="-:-:-" end
+    summary=summary..(deliveries[c.player:GetAddress()] and ":1" or ":0")
     local response=table.concat({status,c.token,percent("Life"),percent("Hunger"),percent("Thirst"),
         c.wallet and math.floor(c.wallet.Money) or "-",c.car and class(c.car) or "-",
         c.inside and 1 or 0,protected and 1 or 0,carId,l.role,l.peer and 1 or 0,
-        channel and 1 or 0,pending and 1 or 0,friend and 1 or 0,readOK and summary or "-"},"|")
+        channel and 1 or 0,pending and 1 or 0,friend and 1 or 0,summary},"|")
     if action=="poll" and n=="22001" then
         local ok,snapshot=pcall(navigation,l)
         return response.."|"..(ok and snapshot or "-")
@@ -508,4 +666,4 @@ LoopInGameThreadWithDelay(160,function()
         if not good then logError(why) end
     end
 end)
-print("[Roadside] Co-op 2.2 ready\n")
+print("[Roadside] Co-op 2.3 ready\n")

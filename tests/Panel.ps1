@@ -13,7 +13,13 @@ function Test-PanelButtons([string]$state,[string[]]$active,[string[]]$inactive)
     foreach ($b in $active) { if (!$ui.FindName($b).IsEnabled) {throw "$b disabled in $state"} }
     foreach ($b in $inactive) { if ($ui.FindName($b).IsEnabled) {throw "$b enabled in $state"} }
 }
-Test-PanelButtons 't|ready|1|85|50|100|100|Lada_C|0|0|88|host|1|0|0|0' @('Friend','Share','Plus','Bring','All') @('Self','Fuel')
+Test-PanelButtons 't|ready|1|85|50|100|100|Lada_C|0|0|88|host|1|0|0|0' @('Friend','Share','Plus','Bring','All') @('Self','Fuel','Boxes','Cargo','UndoBoxes')
+Test-PanelButtons 't|ready|1-23|85|50|100|100|-|0|0|0|solo|0|0|0|0|-:-:-:0' @('Boxes') @('Cargo','UndoBoxes')
+Test-PanelButtons 't|parcels:18:18|1-23|85|50|100|100|-|0|0|0|solo|0|0|0|0|-:-:-:1' @('Boxes','UndoBoxes') @('Cargo')
+if (!$ui.FindName('Feedback').Text.Contains('18')) {throw 'Missing parcel count'}
+Test-PanelButtons 't|ready|2-23|85|50|100|100|Lada_C|1|0|88|host|1|0|0|1|100:1:3:0' @('Cargo') @('Boxes','UndoBoxes','Spares')
+Test-PanelButtons 't|ready|2-23|85|50|100|100|Lada_C|0|0|88|host|1|0|0|1|100:1:3:1' @('Cargo','Boxes','UndoBoxes','Spares') @('Fuel')
+Test-PanelButtons 't|ready|3-23|85|50|100|100|Lada_C|0|0|88|guest|0|1|0|0|100:4:0:1' @('All') @('Boxes','Cargo','UndoBoxes')
 Test-PanelButtons 't|ready|1|85|50|100|100|Lada_C|0|0|88|solo|0|0|0|0|0:1:3' @('Repair','Spares') @('Fuel')
 if (!$ui.FindName('Car').Text.Contains('1/4')) {throw 'Tire counter is wrong'}
 Test-PanelButtons 't|ready|1|85|50|100|100|Lada_C|0|0|88|solo|0|0|0|0|100:4:0' @('Repair') @('Spares','Fuel')

@@ -52,11 +52,20 @@ local car=object{name="LadaCarNew_C",Seats={},GetWorld=function()return world en
         mounting(),mounting(),mounting(),object{name="CarDoorV2_C"},occupied},
     TeleportVehicle=function(self,loc,rot,keep)self.pos=loc; assert(rot.Yaw==90 and keep==false)end}
 local tick,request,reply
-local controllers={pc}
-function FindAllOf()return controllers end
+local controllers,boxes={pc},{}
+function FindAllOf(name)
+    if name=="BP_eBayColis_C" then return boxes end
+    return controllers
+end
 function FName(s)return s end
 function LoopInGameThreadWithDelay(_,fn)tick=fn end
-package.preload.UEHelpers=function()return {GetPlayerController=function()return pc end}end
+local ground={LineTraceSingle=function(self,player,a,b,channel,complex,ignore,debug,hit)
+    assert(a.Z>b.Z and channel==0 and not complex)
+    hit.ImpactPoint={Z=-60}
+    hit.ImpactNormal={Z=self.steep and 0.1 or 1}
+    return not self.void
+end}
+package.preload.UEHelpers=function()return {GetPlayerController=function()return pc end,GetKismetSystemLibrary=function()return ground end}end
 io.open=function(file,mode)
     return {read=function()return request end,write=function(_,s)reply=s:gsub("\n$","");return true end,close=function()return true end}
 end
@@ -114,6 +123,86 @@ pc.Vehicle=nil
 car.Seats={object{AttachedCarEquipableActor=object{PlayerOnSeat=pc.PlayerControlled}}}
 run("bring","busy")
 car.Seats={}
+local function packageBox(x)
+    local mesh=object{pos={X=x,Y=0,Z=-60},K2_GetComponentLocation=function(self)return self.pos end,
+        K2_SetWorldLocation=function(self,p,sweep,hit,teleport)
+            assert(not sweep and teleport)
+            if not self.stuck then self.pos=p end
+        end,
+        IsSimulatingPhysics=function()return true end,
+        SetPhysicsLinearVelocity=function(self,v)self.velocity=v.X end,
+        SetPhysicsAngularVelocityInDegrees=function(self,v)self.spin=v.Z end,
+        WakeAllRigidBodies=function(self)self.awake=true end}
+    local b=object{name="BP_eBayColis_C",ID=serial,RootMeshComponent=mesh,FromShop=true,CarClassToSpawn=wheelClass,
+        StateItem={IsHandleInHand_7_C45BD2CA48BA72125BF615B4BF940155=false},pos=mesh.pos,GetWorld=car.GetWorld,
+        GetOwner=function()end,GetAttachParentActor=function()end,FlushNetDormancy=function()end,
+        K2_GetActorLocation=function(self)return self.pos end,
+        K2_SetActorLocation=function(self,p,sweep,hit,teleport)assert(not sweep and teleport);self.pos=p end}
+    boxes[#boxes+1]=b
+    return b
+end
+car.K2_GetActorLocation=function()return {X=10,Y=20,Z=-50}end
+car.K2_GetActorRotation=function()return {Yaw=0}end
+car.GetVelocity=function(self)return {X=self.speed or 0,Y=0,Z=0}end
+pc.LastCarDrive=nil
+run("cargo","nocar",0,0,0)
+run("boxes","noboxes")
+for i=1,18 do packageBox(2500+i*10) end
+boxes[2].IsFromSave=true;boxes[2].FromShop=false
+boxes[2].CarClassToSpawn=nil;boxes[2].Key="Battery"
+local other=packageBox(4800)
+local close=packageBox(120)
+packageBox(2410).IsFinish=true
+packageBox(2410).IsActive=true
+packageBox(2410).isAttached=true
+packageBox(2410).VehicleAttached=car
+packageBox(2410).LastInventoryComponent=object{}
+packageBox(2410).LastPlayerState=object{}
+packageBox(2410).FromShop=false
+packageBox(2410).name="LootBoxInventoryItem_C"
+packageBox(2410).StateItem.IsHandleInHand_7_C45BD2CA48BA72125BF615B4BF940155=true
+pc.ItemBaseInHand=packageBox(2410)
+packageBox(2410).GetWorld=function()return object{}end
+ground.void=true; run("boxes","nospace");ground.void=false
+ground.steep=true; run("boxes","nospace");ground.steep=false
+run("boxes","parcels:18:18")
+assert(reply:match("|%-:%-:%-:1$") and close.pos.X==120 and other.pos.X==4800)
+for i=1,18 do
+    local b=boxes[i]
+    local m=b.RootMeshComponent
+    assert(b.pos.Y>150 and m.pos==b.pos and m.awake and m.velocity==0 and m.spin==0)
+    for j=1,i-1 do
+        local p=boxes[j].pos
+        assert((p.X-b.pos.X)^2+(p.Y-b.pos.Y)^2>100^2)
+    end
+end
+for i=21,#boxes do assert(boxes[i].pos.X==2410) end
+boxes[1].IsActive=true
+boxes[2].RootMeshComponent.pos={X=-400,Y=-400,Z=0}
+boxes[3].ID=0
+run("unboxmove","returned:15:15")
+for i=4,18 do assert(boxes[i].pos.X==2500+i*10) end
+run("unboxmove","noundo")
+boxes={}
+pc.LastCarDrive=car
+pc.Vehicle=car
+run("boxes","exit")
+run("cargo","changed",0,0,1)
+car.speed=150; run("cargo","park");car.speed=0
+local stuck=packageBox(2000)
+stuck.RootMeshComponent.stuck=true
+run("cargo","boxerror");assert(stuck.pos.X==2000)
+boxes={}
+for i=1,27 do packageBox(2000+i) end
+run("cargo","parcels:24:27")
+assert(boxes[1].pos.Y==340 and boxes[25].pos.X==2025)
+run("cargo","parcels:3:3")
+run("boxes","exit")
+pc.Vehicle=nil
+run("boxes","noboxes")
+run("unboxmove","returned:3:3")
+boxes={}
+print("Parcel filters, detached physics, ground checks, rollback, undo and batch limits passed")
 local remoteStats=object{Life=15,Hunger=35,Thirst=50,MaximumLife=100,MaximumHunger=120,MaximumThirst=80}
 for _,k in ipairs({"Life","Hunger","Thirst"}) do
     remoteStats["SetNo"..k]=stats["SetNo"..k]
@@ -131,12 +220,20 @@ pc.ServerSendChatMessage=function(self,data)chat[#chat+1]=data end
 world.NetDriver=object{}
 run("life","expired")
 run("poll","ready")
-assert(reply:match("|host|1|0|0|0|100:1:3$"))
+assert(reply:match("|host|1|0|0|0|100:1:3:0$"))
 run("poll","ready",0,0,0,1)
 run("life","restored",0,0,0,1)
 assert(remoteStats.Life==100)
 run("money","wallet",50,0,0,1)
+peer.PlayerControlled.K2_GetActorLocation=pc.PlayerControlled.K2_GetActorLocation
+peer.GetControlRotation=pc.GetControlRotation
+local friendOrder=packageBox(2500)
+friendOrder.LastPlayerState=them
+run("boxes","parcels:1:1",0,0,0,1)
+assert(friendOrder.pos.Y>20 and (friendOrder.pos.X-10)^2+(friendOrder.pos.Y-20)^2>=300^2)
 run("poll","ready")
+run("unboxmove","noundo")
+boxes={}
 assert(wallet.Money==600)
 -- The guest runs a second, isolated copy of the mod with its own local controller.
 local gworld=object{GameState=state,NetDriver=object{}}
@@ -167,6 +264,7 @@ client("money","paid",77)
 assert(guestWallet.Money==87 and wallet.Money==600 and #chat==0)
 run("share","shared")
 client("poll","ready")
+client("boxes","hostonly")
 client("food","waiting")
 assert(remoteStats.Hunger==35)
 -- Even while minimized the host must consume and acknowledge each request once.
@@ -200,7 +298,7 @@ state.PlayerArray[3]=object{}
 run("all","crowd")
 state.PlayerArray[3]=nil
 run("poll","ready")
-assert(reply:match("|host|1|0|0|0|100:1:3$"))
+assert(reply:match("|host|1|0|0|0|100:1:3:0$"))
 state.PlayerArray={mine}
 run("poll","left",0,0,0,1)
 print("Roadside solo, host, guest, chat and disconnect tests passed")

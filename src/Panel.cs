@@ -23,7 +23,7 @@ partial class Roadside {
     readonly string standardFolder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"RoadsideDBH","ipc");
     string folder;
     int legacyPid;
-    bool legacy,friend,hasPeer,shared,waiting,canSupply;
+    bool legacy,friend,hasPeer,shared,waiting,canSupply,canUndo;
     string role="solo";
     readonly Window ui;
     readonly Stopwatch clock=Stopwatch.StartNew();
@@ -65,7 +65,8 @@ partial class Roadside {
             stack.Children.Add(new Border{Background=ColorOf("#485362"),Child=bars[i],CornerRadius=new CornerRadius(2)});
             stats.Children.Add(new Button{Tag=new[]{"life","food","water"}[i],Height=78,Content=stack,Margin=new Thickness(4,0,4,0)});
         }
-        actions=stats.Children.Cast<Button>().Concat(new[]{B("All"),B("Protect"),B("Plus"),B("Fast"),B("Bring"),B("Repair"),B("Spares"),B("Fuel"),B("Share")}).ToArray();
+        actions=stats.Children.Cast<Button>().Concat(new[]{B("All"),B("Protect"),B("Plus"),B("Fast"),B("Bring"),B("Repair"),B("Spares"),B("Fuel"),B("Share"),
+            B("Boxes"),B("Cargo"),B("UndoBoxes")}).ToArray();
         B("Self").Click+=(s,e)=>SelectTarget(false);
         B("Friend").Click+=(s,e)=>SelectTarget(true);
         foreach(var b in actions)b.Click+=Click;
@@ -110,6 +111,10 @@ partial class Roadside {
         B("Share").Foreground=shared?Green:Brushes.White;
         B("Share").Content=shared?"Команды в чате  ·  вкл":"Команды в чате  ·  выкл";
         B("Bring").Content=friend?"Переместить к напарнику":"Переместить ко мне";
+        B("Boxes").Content=friend?"К напарнику":"Ко мне";
+        bool parcels=token.EndsWith("-23",StringComparison.Ordinal) && !legacy;
+        T("ParcelHint").Text=connected&&!parcels?"Перезапустите игру для версии 2.3":
+            role=="guest"?"Попросите хоста перенести заказ":inside?"Остановите машину для выгрузки":"Закрытые заказы  ·  8–100 м";
         T("WalletTitle").Text=friend?"Кошелёк на ПК напарника":"Кошелёк";
         foreach(var b in actions){
             string act=(string)b.Tag;
@@ -119,6 +124,9 @@ partial class Roadside {
             if(act=="service")can&=car&&!legacy;
             if(act=="spares")can&=car&&!inside&&!legacy&&canSupply;
             if(act=="fuel")can&=car&&inside;
+            if(act=="boxes")can&=parcels && role!="guest" && !inside;
+            if(act=="cargo")can&=parcels && role!="guest" && car;
+            if(act=="unboxmove")can&=parcels && role!="guest" && canUndo;
             if(act=="money")can&=wallet && !friend;
             b.IsEnabled=can;
         }
@@ -183,7 +191,8 @@ partial class Roadside {
         var details=data.Length>=17?data[16].Split(':'):new string[0];
         canSupply=true;
         int fitted,missing;
-        if(car && details.Length==3 && int.TryParse(details[1],out fitted) && int.TryParse(details[2],out missing)){
+        canUndo=details.Length==4 && details[3]=="1";
+        if(car && details.Length>=3 && int.TryParse(details[1],out fitted) && int.TryParse(details[2],out missing)){
             canSupply=missing>0;
             name+="   ·   АКБ "+(details[0]=="-"?"—":details[0]+"%")+"   ·   Шины "+fitted+"/"+(fitted+missing);
         }
@@ -206,6 +215,16 @@ partial class Roadside {
             case "on":Feedback("Включена защита здоровья, сытости и воды.",Green);return;
             case "off":Feedback("Защита отключена.",Green);return;
             case "brought":Feedback("Команда перемещения отправлена машине.",Green);return;
+            case "parcels":case "returned":
+                if(code.Length==3)Feedback((code[0]=="parcels"?"Перенесено коробок — ":"Возвращено коробок — ")+
+                    code[1]+" из "+code[2]+".",code[1]==code[2]?Green:Amber);
+                return;
+            case "noboxes":Feedback("В радиусе от 8 до 100 м нет подходящих закрытых посылок.",Dim);return;
+            case "nospace":Feedback("Нет места для коробок. Выберите свободную площадку.",Amber);return;
+            case "noundo":Feedback("На месте выгрузки нет закрытых коробок для возврата.",Dim);return;
+            case "park":Feedback("Остановите машину перед выгрузкой.",Amber);return;
+            case "hostonly":Feedback("Переносом заказов управляет хост.",Amber);return;
+            case "boxerror":Feedback("Перенос не подтверждён. Проверьте коробки в игре.",Amber);return;
             case "fuel":Feedback("Выполнена команда заправки.",Green);return;
             case "serviced":
                 if(code.Length==5)Feedback("Заряжено АКБ — "+code[1]+", обслужено шин — "+code[2]+". "+
@@ -309,11 +328,11 @@ partial class Roadside {
             var app=new Application();
             var panel=new Roadside();
             if(preview){
-                panel.Update("test|ready|1|100|74|54|500|LadaCarNew_C|0|0|1|host|1|1|0|0".Split('|'));
+                panel.Update("test|ready|1-23|100|74|54|500|LadaCarNew_C|0|0|1|host|1|1|0|0|100:4:0:1".Split('|'));
                 var view=panel.ui.Content as FrameworkElement;
-                var size=new Size(446,712);
+                var size=new Size(446,818);
                 view.Measure(size);view.Arrange(new Rect(size));view.UpdateLayout();
-                var bmp=new RenderTargetBitmap(446,712,96,96,PixelFormats.Pbgra32);
+                var bmp=new RenderTargetBitmap(446,818,96,96,PixelFormats.Pbgra32);
                 bmp.Render(view);
                 var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));
                 using(var fs=File.Create(args[1]))png.Save(fs);

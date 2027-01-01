@@ -78,7 +78,7 @@ partial class Roadside {
         ShowGuidance();
     }
     void ClearNavigation(string reason){
-        string msg=reason=="upgrade"?"Перезапустите игру для загрузки мода 2.2.":
+        string msg=reason=="upgrade"?"Перезапустите игру для загрузки мода 2.3.":
             reason=="crowd"?"Поиск доступен в одиночной игре и вдвоём.":
             reason=="missing"?"Не удалось прочитать положение игрока.":"Загрузите поездку для поиска машин.";
         if(!haveFix && msg==navNote)return;
