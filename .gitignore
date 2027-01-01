@@ -1,0 +1,26 @@
+# Keep the local installation, IPC files, builds and backups out of Git.
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/Pack.ps1
+!/Build.ps1
+!/Roadside/
+/Roadside/*
+!/Roadside/Scripts/
+/Roadside/Scripts/*
+!/Roadside/Scripts/main.lua
+!/src/
+/src/*
+!/src/Panel.cs
+!/src/Panel.xaml
+!/setup/
+/setup/*
+!/setup/Install.cmd
+!/setup/Install.ps1
+!/setup/README.txt
+!/tests/
+/tests/*
+!/tests/commands.lua
+!/tests/Install.ps1
+!/tests/Panel.ps1

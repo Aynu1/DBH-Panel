@@ -1,0 +1,421 @@
+-- Roadside for Drive Beyond Horizons (Steam 27519596, UE4SS 4)
+local UE = require("UEHelpers")
+local dir = assert(os.getenv("LOCALAPPDATA")).."/RoadsideDBH/ipc/"
+local lastId, lastError
+local session = tostring(os.time())
+local function valid(obj) return obj and obj:IsValid() end
+local function class(obj) return obj:GetClass():GetFName():ToString() end
+local function str(value)
+    if type(value)=="string" then return value end
+    return value:ToString()
+end
+local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
+local function localPC()
+    -- On a listen server the first PlayerController may be a remote player.
+    for _,pc in ipairs(FindAllOf("PlayerControllerBase_C") or {}) do
+        if valid(pc) and pc:IsLocalPlayerController() and not pc:IsActorBeingDestroyed() then return pc end
+    end
+    local pc=UE.GetPlayerController()
+    if valid(pc) and class(pc)=="PlayerControllerBase_C" and pc:IsLocalPlayerController() then return pc end
+end
+local room, channel, cursor, seen, pending, received, guestProtection, tracked
+local function reset(key)
+    room,channel,cursor,seen,pending,received,guestProtection,tracked=key,nil,0,{},nil,nil,false,{}
+end
+reset()
+local function lobby()
+    local pc=localPC()
+    if not valid(pc) then reset() return nil,"menu" end
+    local world=pc:GetWorld()
+    if not valid(world) or not valid(world.GameState) or not valid(pc.PlayerState) then reset() return nil,"menu" end
+    local gs=world.GameState
+    local players=gs.PlayerArray
+    if #players>2 then reset() return nil,"crowd" end
+    local me,other=pc.PlayerState,nil
+    local found=false
+    for i=1,#players do
+        local ps=players[i]
+        if same(ps,me) then found=true elseif valid(ps) then other=ps end
+    end
+    if not found or (#players==2 and not other) then reset() return nil,"menu" end
+    local role=valid(world.AuthorityGameMode) and ((other or valid(world.NetDriver)) and "host" or "solo") or "guest"
+    local key=table.concat({world:GetAddress(),me:GetAddress(),other and other:GetAddress() or 0,role},"-")
+    if room~=key then reset(key) end
+    local peer=other and role=="host" and other:GetOwner() or nil
+    if not valid(peer) or class(peer)~="PlayerControllerBase_C" or same(peer,pc)
+        or not same(peer.PlayerState,other) then peer=nil end
+    return {pc=pc,me=me,other=other,peer=peer,role=role,gs=gs,world=world}
+end
+local function vehicle(obj)
+    return valid(obj) and obj:IsA("/Game/AVS_Template/Template/AVS_Template_Vehicle.AVS_Template_Vehicle_C")
+        and not obj:IsActorBeingDestroyed()
+end
+local function remember(pc)
+    if valid(pc) and vehicle(pc.Vehicle) and (same(pc.Vehicle.Driver,pc.PlayerControlled)
+        or same(pc.Vehicle.Controller,pc)) then tracked[pc:GetAddress()]=pc.Vehicle end
+end
+local function context(l,friend)
+    local pc=l.pc
+    if friend then
+        if not l.peer then return nil,"left" end
+        pc=l.peer
+    end
+    local player = pc.PlayerControlled
+    if not valid(player) or not valid(player.BP_PlayerStats) then return nil,"menu" end
+    local stats = player.BP_PlayerStats
+    if not friend and stats.IsLocal ~= true then return nil,"menu" end
+    local garage = not friend and pc.BP_GarageComp
+    local wallet = valid(garage) and garage.IsInit and garage.SaveGame
+    local inside = valid(pc.Vehicle) and true or false
+    remember(pc)
+    local car = inside and pc.Vehicle or pc.LastCarDrive
+    if not vehicle(car) then car=tracked[pc:GetAddress()] end
+    if not vehicle(car) or not same(car:GetWorld(),l.world) then car=nil end
+    return {pc=pc, player=player, stats=stats, wallet=valid(wallet) and wallet or nil,
+        car=car, inside=inside, token=table.concat({session,l.world:GetAddress(),player:GetAddress(),
+            l.other and l.other:GetAddress() or 0,friend and 1 or 0},"-")}
+end
+
+local function restore(s,key)
+    local maximum = s["Maximum"..key]
+    if s[key] < maximum then
+        s[key] = maximum
+        s["OnRep_"..key](s)
+    end
+end
+
+-- On build 27519596, both Wear and Capacity are REMAINING resources.
+-- Never invoke the debug reset events or rewrite materials/attachment links.
+local tireClass="/Game/BP/CarsV2/System/Actors/Master/CarItemTireActor.CarItemTireActor_C"
+local batteryClass="/Game/BP/CarsV2/System/Actors/Master/CarItemBattery.CarItemBattery_C"
+local function number(x)
+    return type(x)=="number" and x==x and x>=0 and x<math.huge
+end
+local function topUp(item,field,maxField)
+    local before,limit=item[field],item[maxField]
+    if not number(before) or not number(limit) or limit<=0 or limit<before then return false end
+    if before<limit then
+        item[field]=limit
+        if item[field]~=limit then return false end
+        item:ForceNetUpdate()
+    end
+    return true
+end
+local function inventory(car)
+    local result={tires={},empty={},batteries={}}
+    local slots=car.CarEquipableComponents
+    local visited={}
+    for i=1,#slots do
+        local slot=slots[i]
+        if valid(slot) and not visited[slot:GetAddress()] then
+            visited[slot:GetAddress()]=true
+            local item=slot.AttachedCarEquipableActor
+            if valid(item) then
+                if item:IsA(tireClass) then
+                    result.tires[#result.tires+1]=item
+                elseif item:IsA(batteryClass) then
+                    result.batteries[#result.batteries+1]=item
+                end
+            elseif class(slot)=="CarWheelyV2_C" then
+                result.empty[#result.empty+1]=slot
+            end
+        end
+    end
+    return result
+end
+local function condition(car)
+    if not car then return "-" end
+    local parts=inventory(car)
+    local b=parts.batteries[1]
+    local charge="-"
+    if b and number(b.Capacity) and number(b.CapacityMax) and b.CapacityMax>0 then
+        charge=tostring(math.floor(100*b.Capacity/b.CapacityMax+0.5))
+    end
+    return table.concat({charge,#parts.tires,#parts.empty},":")
+end
+local function service(car)
+    local list=inventory(car)
+    local tires,charged,skipped=0,0,0
+    for _,battery in ipairs(list.batteries) do
+        if topUp(battery,"Capacity","CapacityMax") then
+            charged=charged+1
+            battery:UpdateCapacityLeft()
+            battery["Update Efficiency"](battery)
+        else skipped=skipped+1 end
+    end
+    for _,tire in ipairs(list.tires) do
+        if tire.IsDestroy==false and number(tire.Wear) and tire.Wear>0
+            and topUp(tire,"Wear","MaxDistanceKMEfficiency") then
+            tires=tires+1
+        else skipped=skipped+1 end
+    end
+    return table.concat({"serviced",charged,tires,#list.empty,skipped},":")
+end
+
+-- Supply loose tires only. The game handles fitment when the player mounts them.
+local function spares(c)
+    if c.inside then return "exit" end
+    local list=inventory(c.car)
+    if #list.empty==0 then return "complete" end
+    local world=c.player:GetWorld()
+    local pos=c.player:K2_GetActorLocation()
+    local yaw=c.pc:GetControlRotation().Yaw
+    local dx,dy=math.cos(math.rad(yaw)),math.sin(math.rad(yaw))
+    local count=0
+    local total=math.min(4,#list.empty)
+    for i=1,total do
+        local slot=list.empty[i]
+        local cls=slot.CarEquipableActorClass
+        if not valid(cls) then cls=slot.InitialCarEquipableActorClass end
+        local key=valid(cls) and cls:GetFName():ToString() or ""
+        if key:match("^Wheel%d+_?%d*_C$") or key:match("^TuningTire%d+_C$") then
+            local side=(i-(total+1)/2)*105
+            local loc={X=pos.X+250*dx-side*dy,Y=pos.Y+250*dy+side*dx,Z=pos.Z+10}
+            local item=world:SpawnActor(cls,loc,{Pitch=0,Yaw=yaw,Roll=90})
+            if valid(item) and item:IsA(tireClass) then count=count+1 end
+        end
+    end
+    return "spares:"..count..":"..#list.empty
+end
+
+local function bring(c)
+    if c.inside then return "exit" end
+    local car = c.car
+    if valid(car.Driver) or valid(car.NetworkTowHitch) or valid(car.NetworkTrailerHitch) then return "busy" end
+    for i=1,#car.Seats do
+        local slot=car.Seats[i]
+        local seat=valid(slot) and slot.AttachedCarEquipableActor
+        if valid(seat) and valid(seat.PlayerOnSeat) then return "busy" end
+    end
+    local loc = c.player:K2_GetActorLocation()
+    local yaw = c.pc:GetControlRotation().Yaw
+    local angle = math.rad(yaw)
+    local dest = {X=loc.X+700*math.cos(angle),Y=loc.Y+700*math.sin(angle),Z=loc.Z+80}
+    car:TeleportVehicle(dest,{Pitch=0,Yaw=yaw,Roll=0},false)
+    return "brought"
+end
+
+local function apply(c,action,n)
+    local s=c.stats
+    if s.IsDead or s.IsDying then return "dead" end
+    if action=="money" then
+        if not c.wallet then return "wallet" end
+        if not n or n<1 or n>1000000 or n%1~=0 then return "invalid" end
+        local before=c.wallet.Money
+        c.pc:AddMoney(n)
+        if c.wallet.Money <= before then return "check" end
+        return "paid"
+    elseif action=="all" or action=="life" or action=="food" or action=="water" then
+        if action=="life" or action=="all" then restore(s,"Life") end
+        if action=="food" or action=="all" then restore(s,"Hunger") end
+        if action=="water" or action=="all" then restore(s,"Thirst") end
+        return "restored"
+    elseif action=="protect" or action=="normal" then
+        local on=action=="protect"
+        s:SetNoHunger(on)
+        s:SetNoThirst(on)
+        s:SetNoLife(on)
+        return on and "on" or "off"
+    elseif not c.car then return "nocar"
+    elseif action=="bring" then return bring(c)
+    elseif action=="service" then return service(c.car)
+    elseif action=="spares" then return spares(c)
+    elseif action=="fuel" then
+        if not c.inside then return "enter" end
+        if not valid(c.pc.BP_DebugMenuComponent) then return "failed" end
+        c.pc.BP_DebugMenuComponent:DebugRefillGas()
+        return "fuel"
+    end
+    return "invalid"
+end
+
+-- The host grants chat access to the current second player only. Packets never
+-- carry a target object, money amount, file path, address, or executable text.
+local allowed={life=true,food=true,water=true,all=true,protect=true,normal=true,
+    service=true,bring=true,fuel=true,spares=true}
+local vehicleAction={service=true,bring=true,fuel=true,spares=true}
+local function execute(c,action,n)
+    local result=apply(c,action,n)
+    if action~="money" then
+        c.player:ForceNetUpdate()
+        if c.car and vehicleAction[action] then
+            c.car:ForceNetUpdate()
+        end
+    end
+    return result
+end
+local function chat(l)
+    local component=l.gs.GameStateComponentSaveInfo
+    if valid(component) then return component.Chat end
+end
+local function playerName(ps) return str(ps:GetPlayerName()) end
+local function send(l,key,id,cmd)
+    local ps=l.role=="host" and l.other or l.me
+    local text=table.concat({"RS",ps.PlayerId,key,id,cmd}," ")
+    l.pc:ServerSendChatMessage({
+        Time_8_DF6F279248745BE38C2E40835DE88631=l.gs:GetGameTimeSinceCreation(),
+        User_6_4A6B517E45F066403FD3C4B4AA7C0FA3=playerName(l.me),
+        Mesage_7_79981D7A424DFD8E6876D888E700B202=text,
+        IsInfoMessage_10_CD41743F409EA1DC4DD22CAC94591338=false
+    })
+end
+local function receive(l,row)
+    local text=str(row.Mesage_7_79981D7A424DFD8E6876D888E700B202)
+    if #text>88 then return end
+    local who,key,id,cmd=text:match("^RS (%-?%d+) (%x+) (%x+) ([a-z0-9:]+)$")
+    if not who or #key~=8 or #id~=8 then return end
+    if str(row.User_6_4A6B517E45F066403FD3C4B4AA7C0FA3)~=playerName(l.other) then return end
+    if l.role=="guest" and tonumber(who)==l.me.PlayerId then
+        if cmd=="open" then
+            channel=key
+            pending,received=nil,nil
+        elseif key==channel and cmd=="close" then
+            channel,pending,received=nil,nil,nil
+        elseif key==channel and pending and id==pending.id and cmd:sub(1,3)=="ok:" then
+            received=cmd:sub(4)
+            pending=nil
+            if received=="on" then guestProtection=true elseif received=="off" then guestProtection=false end
+        end
+    elseif l.role=="host" and l.peer and channel and key==channel and tonumber(who)==l.other.PlayerId
+        and allowed[cmd] and not seen[id] then
+        seen[id]=true
+        local c=context(l,true)
+        local result="left"
+        if c then
+            if vehicleAction[cmd] and not c.car then
+                result="nocar"
+            else
+                local ok,out=pcall(execute,c,cmd,0)
+                result=ok and out or "failed"
+                if not ok then print("[Roadside] "..tostring(out).."\n") end
+            end
+        end
+        send(l,key,id,"ok:"..result)
+    end
+end
+local function listen(l)
+    if not l.other or (l.role=="host" and not channel) then return end
+    local rows=chat(l)
+    if not rows then return end
+    local total=#rows
+    if cursor>total then channel,pending=nil,nil;cursor=total;return end
+    -- No replay on the host. A joining guest can read an offer from this lobby.
+    cursor=math.max(cursor,total-24)
+    while cursor<total do
+        cursor=cursor+1
+        receive(l,rows[cursor])
+    end
+    if pending and os.time()-pending.time>=9 then pending=nil;received="timeout" end
+end
+local function command(l,c,action,n,id,friend)
+    if action=="share" or action=="stop" then
+        if l.role~="host" or not l.peer then return "left" end
+        local rows=chat(l)
+        if not rows then return "nochat" end
+        cursor=#rows
+        if action=="share" then
+            local key=id:sub(1,8)
+            send(l,key,"00000000","open")
+            channel,seen=key,{}
+            return "shared"
+        end
+        local old=channel
+        channel=nil
+        if old then send(l,old,"00000000","close") end
+        return "stopped"
+    end
+    if action=="money" then
+        if friend then return "wallet" end
+        return execute(c,action,n)
+    end
+    if not allowed[action] then return "invalid" end
+    if l.role=="guest" then
+        if not channel or not l.other then return "locked" end
+        if pending then return "waiting" end
+        local short=id:sub(1,8)
+        send(l,channel,short,action)
+        pending={id=short,time=os.time()}
+        return "waiting"
+    end
+    return execute(c,action,n)
+end
+local function handle(time,token,action,n,vehicleId,target,id)
+    if math.abs(os.time()-tonumber(time))>3 then return "expired" end
+    local l,reason=lobby()
+    if not l then return reason end
+    listen(l)
+    local friend=target=="1"
+    local c,err=context(l,friend)
+    if not c then return err end
+    local carId=c.car and tostring(c.car:GetAddress()) or "0"
+    local status="ready"
+    if action~="poll" then
+        if token~=c.token then return "expired" end
+        if vehicleAction[action] and carId~=vehicleId then
+            status="changed"
+        else
+            status=command(l,c,action,tonumber(n),id,friend)
+        end
+    elseif received then status=received;received=nil end
+    local s=c.stats
+    local function percent(key)
+        return math.floor(100*s[key]/math.max(1,s["Maximum"..key])+0.5)
+    end
+    local protected=s.NoHunger and s.NoThirst and s.NoLife
+    if l.role=="guest" then protected=guestProtection end
+    local readOK,summary=pcall(condition,c.car)
+    return table.concat({status,c.token,percent("Life"),percent("Hunger"),percent("Thirst"),
+        c.wallet and math.floor(c.wallet.Money) or "-",c.car and class(c.car) or "-",
+        c.inside and 1 or 0,protected and 1 or 0,carId,l.role,l.peer and 1 or 0,
+        channel and 1 or 0,pending and 1 or 0,friend and 1 or 0,readOK and summary or "-"},"|")
+end
+
+local function logError(err)
+    if lastError~=tostring(err) then
+        lastError=tostring(err)
+        print("[Roadside] "..lastError.."\n")
+    end
+end
+local buffered
+local function flush()
+    if not buffered then return end
+    local reply=io.open(dir.."reply","wb")
+    if not reply then return end
+    local wrote=reply:write(buffered)
+    if reply:close() and wrote then buffered=nil end
+end
+local function pump()
+    flush()
+    local file=io.open(dir.."request","rb")
+    if not file then return end
+    local data=file:read(160)
+    file:close()
+    if not data then return end
+    local id,time,token,action,n,vehicle,target=data:match("^(%x+)|(%d+)|([%d%-]+)|(%a+)|(%d+)|(%d+)|([01])$")
+    if not id or id==lastId then return end
+    lastId=id
+    local ok,result=pcall(handle,time,token,action,n,vehicle,target,id)
+    if not ok then logError(result) ; result="failed" end
+    buffered=id.."|"..result.."\n"
+    flush()
+end
+
+local ticks=0
+local function background()
+    local l=lobby()
+    if not l or not l.other then return end
+    remember(l.pc)
+    remember(l.peer)
+    listen(l)
+end
+LoopInGameThreadWithDelay(160,function()
+    local ok,err=pcall(pump)
+    if not ok then logError(err) end
+    ticks=ticks+1
+    if ticks>=3 and (channel or pending) then
+        ticks=0
+        local good,why=pcall(background)
+        if not good then logError(why) end
+    end
+end)
+print("[Roadside] Co-op 2.1 ready\n")
