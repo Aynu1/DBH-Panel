@@ -93,7 +93,7 @@ if (!$NoShortcut) {
     $shortcut=$shell.CreateShortcut($link)
     $shortcut.TargetPath=$panel
     $shortcut.WorkingDirectory=$dest
-    $shortcut.Description='Roadside 2.3.1 • F8 — свернуть и вернуть панель'
+    $shortcut.Description='Roadside 2.4 • F8 — свернуть и вернуть панель'
     $shortcut.Save()
 }
 Set-Content -LiteralPath "$dest\game.txt" -Value $bin -Encoding UTF8

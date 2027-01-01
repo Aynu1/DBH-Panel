@@ -99,7 +99,7 @@ run("bring","brought");assert(math.abs(car.pos.X-10)<0.001 and car.pos.Y==720 an
 run("fuel","enter")
 pc.Vehicle=car
 run("bring","exit")
-run("fuel","fuel");assert(pc.BP_DebugMenuComponent.filled)
+run("fuel","nofuel");assert(not pc.BP_DebugMenuComponent.filled)
 run("repair","invalid");assert(tire.Wear==41 and battery.Capacity==0)
 run("service","serviced:1:1:3:0")
 assert(tire.Wear==46 and not tire.IsDestroy and battery.Capacity==50 and battery.left==100 and battery.efficiency==1)
@@ -116,6 +116,73 @@ tire.MaxDistanceKMEfficiency=0;battery.CapacityMax=0
 run("service","serviced:0:0:3:2")
 assert(tire.Wear==46 and battery.Capacity==50)
 tire.MaxDistanceKMEfficiency=46;battery.CapacityMax=50
+local key="Key_2_9A8C438B4224A6B1657E3997CF43EB5B"
+local scalar="ScalarParameter_8_52C9880A475C4002B11BC8A2E153EE81"
+local flag="IsScalarParameter_11_EA81612E4CFE7ABB1E2351A611997EA1"
+local fluid="FluidType_2_3FEF52254C42CACD89BCB090838F9BEB"
+local amount="Value_5_22AE2EBC4B5FE6FECBBC58B9FD6C03CC"
+local function paint()
+    return object{ListDynParam={{[key]="Color",[flag]=false,color="red"},{[key]="Rust and wear",[scalar]=0.84,[flag]=true},
+        {[key]="Polish",[scalar]=0,[flag]=true},{[key]="BurnAmount",[scalar]=0.5,[flag]=true}},
+        UpdateDynParam=function(self,value,add)
+            assert(not add and value[flag] and value[key]~="Color")
+            for i,old in ipairs(self.ListDynParam) do
+                if old[key]==value[key] then self.ListDynParam[i]=value end
+            end
+        end,ResetRustTimer=function(self) self.reset=true end}
+end
+local function reservoir(slot,id,litres,capacity,allowed)
+    local tank=object{MaxQuantity=capacity,ActualQuantity=litres,FluidAccepted=allowed,ForceValidFluidType=id,
+        FluidList=litres==0 and {} or {{[fluid]=id,[amount]=litres}},calls=0,
+        UpdateFluidMap=function(self,add,update,plus,other,force,sound,player,silent)
+            assert(plus and update and force and not other and not sound and silent)
+            assert(add[fluid]==id and add[amount]>0 and math.abs(self.ActualQuantity+add[amount]-capacity)<0.001)
+            self.calls=self.calls+1
+            self.ActualQuantity=self.ActualQuantity+add[amount]
+            self.FluidList={{[fluid]=id,[amount]=self.ActualQuantity}}
+        end}
+    local item=object{ItemTankComponent=tank,IsA=function()return false end,Refill=function()error("destructive refill")end}
+    table.insert(car.CarEquipableComponents,object{name=slot,AttachedCarEquipableActor=item})
+    return tank,item
+end
+local coolant=reservoir("CarRadiatorV2_C",2,2.324,6,{2,3,4})
+local oil,motor=reservoir("CarMotorV2_C",1,0,4.3,{1})
+local gas=reservoir("CarTankGasV2_C",0,18,45,{4,0})
+motor.GasType={4,0}
+motor.Heat,motor.HeatPerfect=154,90
+motor.ColdingMotor=function(self,delta)self.Heat=self.Heat-delta end
+car.MaterialDynComponent=paint()
+rim.MaterialDynComponent=paint()
+pc.Vehicle=car
+tire.Wear=14;battery.Capacity=30
+run("poll","ready")
+assert(reply:match("|60:1:3:0:39:0:40$"))
+run("overhaul","changed",0,0,1)
+assert(coolant.calls==0)
+run("finish","finish:2:0:0:0:0:0:0:0")
+assert(coolant.calls==0 and tire.Wear==14 and battery.Capacity==30)
+for _,item in ipairs({car,rim}) do
+    local list=item.MaterialDynComponent.ListDynParam
+    assert(list[1].color=="red" and list[2][scalar]==0 and list[3][scalar]==1 and list[4][scalar]==0 and item.MaterialDynComponent.reset)
+end
+run("overhaul","overhaul:2:1:1:1:1:1:3:3")
+assert(reply:match("|100:1:3:0:100:100:100$"))
+assert(tire.Wear==46 and battery.Capacity==50 and not tire.IsDestroy and motor.Heat==90)
+assert(occupied.AttachedCarEquipableActor==tire and #issued==7)
+run("fluids","fluids:0:1:1:1:0:0:0:0")
+run("fuel","fuel");assert(not pc.BP_DebugMenuComponent.filled)
+assert(coolant.calls==1 and gas.calls==1 and oil.calls==1)
+gas.FluidList[2]={[fluid]=4,[amount]=0.2}
+coolant.IsConnectedTo=object{}
+oil.FluidList[1][fluid]=2
+run("fluids","fluids:0:0:0:0:0:0:0:3")
+assert(coolant.calls==1 and gas.calls==1 and oil.calls==1)
+gas.FluidList[2]=nil;coolant.IsConnectedTo=nil;oil.FluidList[1][fluid]=1
+motor.GasType={4}
+run("fluids","fluids:0:1:1:0:0:0:0:1")
+motor.GasType={4,0}
+pc.Vehicle=nil
+print("Full service, seated operation, fluids, finish, repeated calls and protection of attachments passed")
 stats.IsDead=true
 run("all","dead")
 stats.IsDead=false
@@ -166,7 +233,7 @@ packageBox(2410).GetWorld=function()return object{}end
 ground.void=true; run("boxes","nospace");ground.void=false
 ground.steep=true; run("boxes","nospace");ground.steep=false
 run("boxes","parcels:18:18")
-assert(reply:match("|%-:%-:%-:1$") and close.pos.X==120 and other.pos.X==4800)
+assert(reply:match("|%-:%-:%-:1:%-:%-:%-$") and close.pos.X==120 and other.pos.X==4800)
 for i=1,18 do
     local b=boxes[i]
     local m=b.RootMeshComponent
@@ -220,7 +287,7 @@ pc.ServerSendChatMessage=function(self,data)chat[#chat+1]=data end
 world.NetDriver=object{}
 run("life","expired")
 run("poll","ready")
-assert(reply:match("|host|1|0|0|0|100:1:3:0$"))
+assert(reply:match("|host|1|0|0|0|100:1:3:0:100:100:100$"))
 run("poll","ready",0,0,0,1)
 run("life","restored",0,0,0,1)
 assert(remoteStats.Life==100)
@@ -291,6 +358,11 @@ client("service","waiting")
 run("poll","ready")
 client("poll","serviced:1:1:3:0")
 assert(tire.Wear==46 and battery.Capacity==50)
+peer.Vehicle=car
+client("overhaul","waiting")
+run("poll","ready")
+client("poll","overhaul:2:1:1:1:1:1:3:3")
+peer.Vehicle=nil
 run("stop","stopped")
 client("food","locked")
 run("share","shared")
@@ -298,7 +370,7 @@ state.PlayerArray[3]=object{}
 run("all","crowd")
 state.PlayerArray[3]=nil
 run("poll","ready")
-assert(reply:match("|host|1|0|0|0|100:1:3:0$"))
+assert(reply:match("|host|1|0|0|0|100:1:3:0:100:100:100$"))
 state.PlayerArray={mine}
 run("poll","left",0,0,0,1)
 print("Roadside solo, host, guest, chat and disconnect tests passed")

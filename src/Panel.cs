@@ -23,7 +23,7 @@ partial class Roadside {
     readonly string standardFolder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"RoadsideDBH","ipc");
     string folder;
     int legacyPid;
-    bool legacy,friend,hasPeer,shared,waiting,canSupply,canUndo;
+    bool legacy,friend,hasPeer,shared,waiting,canSupply,canUndo,canOverhaul;
     string role="solo";
     readonly Window ui;
     readonly Stopwatch clock=Stopwatch.StartNew();
@@ -72,7 +72,7 @@ partial class Roadside {
             stats.Children.Add(new Button{Tag=new[]{"life","food","water"}[i],Height=78,Content=stack,Margin=new Thickness(4,0,4,0)});
         }
         actions=stats.Children.Cast<Button>().Concat(new[]{B("All"),B("Protect"),B("Plus"),B("Fast"),B("Bring"),B("Repair"),B("Spares"),B("Fuel"),B("Share"),
-            B("Boxes"),B("Cargo"),B("UndoBoxes")}).ToArray();
+            B("Boxes"),B("Cargo"),B("UndoBoxes"),B("Overhaul"),B("Finish"),B("Fluids")}).ToArray();
         B("Self").Click+=(s,e)=>SelectTarget(false);
         B("Friend").Click+=(s,e)=>SelectTarget(true);
         foreach(var b in actions)b.Click+=Click;
@@ -116,10 +116,10 @@ partial class Roadside {
         B("Friend").Foreground=friend?Green:Brushes.White;
         B("Share").Foreground=shared?Green:Brushes.White;
         B("Share").Content=shared?"Команды в чате  ·  вкл":"Команды в чате  ·  выкл";
-        B("Bring").Content=friend?"Переместить к напарнику":"Переместить ко мне";
+        B("Bring").Content=friend?"Вызвать к напарнику":"Вызвать ко мне";
         B("Boxes").Content=friend?"К напарнику":"Ко мне";
         bool parcels=token.EndsWith("-23",StringComparison.Ordinal) && !legacy;
-        T("ParcelHint").Text=connected&&!parcels?"Перезапустите игру для версии 2.3":
+        T("ParcelHint").Text=connected&&!parcels?"Перезапустите игру для версии 2.4":
             role=="guest"?"Попросите хоста перенести заказ":inside?"Остановите машину для выгрузки":"Закрытые заказы  ·  8–100 м";
         T("WalletTitle").Text=friend?"Кошелёк на ПК напарника":"Кошелёк";
         foreach(var b in actions){
@@ -128,6 +128,7 @@ partial class Roadside {
             if(act=="share")can&=role=="host" && hasPeer;
             if(act=="bring")can&=car&&!inside;
             if(act=="service")can&=car&&!legacy;
+            if(act=="overhaul" || act=="fluids" || act=="finish")can&=car && canOverhaul && !legacy;
             if(act=="spares")can&=car&&!inside&&!legacy&&canSupply;
             if(act=="fuel")can&=car&&inside;
             if(act=="boxes")can&=parcels && role!="guest" && !inside;
@@ -203,7 +204,8 @@ partial class Roadside {
         var details=data.Length>=17?data[16].Split(':'):new string[0];
         canSupply=true;
         int fitted,missing;
-        canUndo=details.Length==4 && details[3]=="1";
+        canUndo=details.Length>=4 && details[3]=="1";
+        canOverhaul=details.Length==7;
         if(car && details.Length>=3 && int.TryParse(details[1],out fitted) && int.TryParse(details[2],out missing)){
             canSupply=missing>0;
             name+="   ·   АКБ "+(details[0]=="-"?"—":details[0]+"%")+"   ·   Шины "+fitted+"/"+(fitted+missing);
@@ -211,7 +213,9 @@ partial class Roadside {
         T("Car").Text=name;
         T("Car").ToolTip=name;
         if(data.Length==18)ReadNavigation(data[17]);
-        T("CarHint").Text=!car?(friend?"Пусть напарник сядет за руль нужной машины.":"Сядьте за руль нужной машины хотя бы один раз."):inside?"Для перемещения сначала выйдите из машины.":"Для вызова оставьте 7 м впереди. Заправка — за рулём.";
+        T("CarHint").Text=!car?(friend?"Пусть напарник сядет за руль нужной машины.":"Сядьте за руль нужной машины хотя бы один раз."):
+            !canOverhaul?"Для полного ремонта перезапустите игру с модом 2.4.":
+            "Вода  "+Level(details[4])+"      ·      Масло  "+Level(details[5])+"      ·      Топливо  "+Level(details[6]);
         Enabled();
         string[] code=data[1].Split(':');
         switch(code[0]){
@@ -237,7 +241,16 @@ partial class Roadside {
             case "park":Feedback("Остановите машину перед выгрузкой.",Amber);return;
             case "hostonly":Feedback("Переносом заказов управляет хост.",Amber);return;
             case "boxerror":Feedback("Перенос не подтверждён. Проверьте коробки в игре.",Amber);return;
-            case "fuel":Feedback("Выполнена команда заправки.",Green);return;
+            case "fuel":Feedback("Заправка завершена.",Green);return;
+            case "nofuel":Feedback("Заправка не подтверждена. Проверьте мотор, топливо и подключение шланга.",Amber);return;
+            case "overhaul":case "fluids":case "finish":
+                if(code.Length!=9){Feedback("Не удалось проверить результат ремонта.",Amber);return;}
+                string message=code[0]=="fluids"?"":"Обработано поверхностей — "+code[1]+". ";
+                if(code[0]=="overhaul")message+="АКБ — "+code[5]+", шин — "+code[6]+". ";
+                if(code[0]!="finish")message+="Вода "+Mark(code[2])+"  Масло "+Mark(code[3])+"  Топливо "+Mark(code[4])+". ";
+                if(code[7]!="0")message+="Не хватает шин — "+code[7]+". ";
+                if(code[8]!="0")message+="Пропущено или не подтверждено — "+code[8]+".";
+                Feedback(message.Trim(),code[8]=="0"?Green:Amber);return;
             case "serviced":
                 if(code.Length==5)Feedback("Заряжено АКБ — "+code[1]+", обслужено шин — "+code[2]+". "+
                     (code[3]!="0"?"Не хватает шин — "+code[3]+". Нажмите «Выдать шины».":code[4]!="0"?"Пропущено деталей — "+code[4]+".":""),
@@ -255,6 +268,8 @@ partial class Roadside {
             default:Feedback("Результат не подтверждён. Проверьте состояние в игре.",Amber);return;
         }
     }
+    static string Level(string value){return value=="-"?"—":value+"%";}
+    static string Mark(string value){return value=="1"?"✓":"—";}
     void Click(object sender,RoutedEventArgs e){
         if(!connected || queue!=null || (command!=null && command!="poll"))return;
         var b=(Button)sender;
@@ -360,11 +375,11 @@ partial class Roadside {
             var app=new Application();
             var panel=new Roadside();
             if(preview){
-                panel.Update("test|ready|1-23|100|74|54|500|LadaCarNew_C|0|0|1|host|1|1|0|0|100:4:0:1".Split('|'));
+                panel.Update("test|overhaul:42:1:1:1:1:4:0:0|1-23|100|74|54|500|LadaCarNew_C|1|0|1|host|1|1|0|0|100:4:0:1:100:100:100".Split('|'));
                 var view=panel.ui.Content as FrameworkElement;
-                var size=new Size(446,818);
+                var size=new Size(446,850);
                 view.Measure(size);view.Arrange(new Rect(size));view.UpdateLayout();
-                var bmp=new RenderTargetBitmap(446,818,96,96,PixelFormats.Pbgra32);
+                var bmp=new RenderTargetBitmap(446,850,96,96,PixelFormats.Pbgra32);
                 bmp.Render(view);
                 var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));
                 using(var fs=File.Create(args[1]))png.Save(fs);

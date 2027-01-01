@@ -87,7 +87,7 @@ local function restore(s,key)
 end
 
 -- On build 27519596, both Wear and Capacity are REMAINING resources.
--- Never invoke the debug reset events or rewrite materials/attachment links.
+-- Never invoke debug resets, replace materials or touch attachment links.
 local tireClass="/Game/BP/CarsV2/System/Actors/Master/CarItemTireActor.CarItemTireActor_C"
 local batteryClass="/Game/BP/CarsV2/System/Actors/Master/CarItemBattery.CarItemBattery_C"
 local function number(x)
@@ -103,20 +103,27 @@ local function topUp(item,field,maxField)
     end
     return true
 end
+local tankSlots={CarRadiatorV2_C="water",CarMotorV2_C="oil",CarTankGasV2_C="fuel"}
 local function inventory(car)
-    local result={tires={},empty={},batteries={}}
+    local result={tires={},empty={},batteries={},parts={}}
     local slots=car.CarEquipableComponents
-    local visited={}
+    local visited,seenItems={},{}
     for i=1,#slots do
         local slot=slots[i]
         if valid(slot) and not visited[slot:GetAddress()] then
             visited[slot:GetAddress()]=true
             local item=slot.AttachedCarEquipableActor
             if valid(item) then
-                if item:IsA(tireClass) then
-                    result.tires[#result.tires+1]=item
-                elseif item:IsA(batteryClass) then
-                    result.batteries[#result.batteries+1]=item
+                local kind=tankSlots[class(slot)]
+                if kind then result[kind]=item end
+                if not seenItems[item:GetAddress()] and not item:IsActorBeingDestroyed() then
+                    seenItems[item:GetAddress()]=true
+                    result.parts[#result.parts+1]=item
+                    if item:IsA(tireClass) then
+                        result.tires[#result.tires+1]=item
+                    elseif item:IsA(batteryClass) then
+                        result.batteries[#result.batteries+1]=item
+                    end
                 end
             elseif class(slot)=="CarWheelyV2_C" then
                 result.empty[#result.empty+1]=slot
@@ -124,6 +131,13 @@ local function inventory(car)
         end
     end
     return result
+end
+local function level(item)
+    local tank=valid(item) and item.ItemTankComponent
+    if not valid(tank) then return "-" end
+    local amount,max=tank.ActualQuantity,tank.MaxQuantity
+    if not number(amount) or not number(max) or max<=0 then return "-" end
+    return tostring(math.min(100,math.floor(100*amount/max+0.5)))
 end
 local function condition(car)
     if not car then return "-" end
@@ -133,25 +147,145 @@ local function condition(car)
     if b and number(b.Capacity) and number(b.CapacityMax) and b.CapacityMax>0 then
         charge=tostring(math.floor(100*b.Capacity/b.CapacityMax+0.5))
     end
-    return table.concat({charge,#parts.tires,#parts.empty},":")
+    return table.concat({charge,#parts.tires,#parts.empty},":"),
+        table.concat({level(parts.water),level(parts.oil),level(parts.fuel)},":")
 end
-local function service(car)
-    local list=inventory(car)
+local function serviceParts(list)
     local tires,charged,skipped=0,0,0
     for _,battery in ipairs(list.batteries) do
-        if topUp(battery,"Capacity","CapacityMax") then
+        if not battery["Is Burned"] and topUp(battery,"Capacity","CapacityMax") then
             charged=charged+1
-            battery:UpdateCapacityLeft()
-            battery["Update Efficiency"](battery)
+            local updated=pcall(function()
+                battery:UpdateCapacityLeft()
+                battery["Update Efficiency"](battery)
+            end)
+            if not updated then skipped=skipped+1 end
         else skipped=skipped+1 end
     end
     for _,tire in ipairs(list.tires) do
-        if tire.IsDestroy==false and number(tire.Wear) and tire.Wear>0
+        if not tire["Is Burned"] and tire.IsDestroy==false and number(tire.Wear) and tire.Wear>0
             and topUp(tire,"Wear","MaxDistanceKMEfficiency") then
             tires=tires+1
         else skipped=skipped+1 end
     end
-    return table.concat({"serviced",charged,tires,#list.empty,skipped},":")
+    return charged,tires,#list.empty,skipped
+end
+
+-- Use the same typed, additive transfer as the game's tank connector.
+-- Refill() on CarItemMotor clears the fluid map in this build.
+local fluidType="FluidType_2_3FEF52254C42CACD89BCB090838F9BEB"
+local quantity="Value_5_22AE2EBC4B5FE6FECBBC58B9FD6C03CC"
+local function accepts(types,id)
+    for i=1,#types do if types[i]==id then return true end end
+    return false
+end
+local function readFluid(tank)
+    local list=tank.FluidList
+    if #list==0 then return nil,0 end
+    if #list~=1 then return nil,nil end
+    return list[1][fluidType],list[1][quantity]
+end
+local function fill(c,parts,kind)
+    local item=parts[kind]
+    if not valid(item) or item:IsActorBeingDestroyed() or item["Is Burned"] then return false end
+    local tank=item.ItemTankComponent
+    if not valid(tank) or valid(tank.IsConnectedTo) or tank.ActivateProcessConnectedTo then return false end
+    local id,amount=readFluid(tank)
+    local max=tank.MaxQuantity
+    if not number(max) or max<=0 or not number(amount) or amount>max+0.001
+        or not number(tank.ActualQuantity) or math.abs(amount-tank.ActualQuantity)>0.001 then return false end
+    local wanted=kind=="water" and 2 or 1
+    if kind=="fuel" then
+        wanted=id or tank.ForceValidFluidType
+        if (wanted~=0 and wanted~=4) or not valid(parts.oil)
+            or not accepts(parts.oil.GasType,wanted) then return false end
+    end
+    if (id~=nil and id~=wanted) or not accepts(tank.FluidAccepted,wanted) then return false end
+    if max-amount>0.001 then
+        local add={[fluidType]=wanted,[quantity]=max-amount}
+        tank:UpdateFluidMap(add,true,true,tank.IsConnectedTo,true,false,c.player,true)
+        item:ForceNetUpdate()
+    end
+    local after,litres=readFluid(tank)
+    return after==wanted and number(litres) and math.abs(litres-max)<=0.001
+end
+
+local matKey="Key_2_9A8C438B4224A6B1657E3997CF43EB5B"
+local scalar="ScalarParameter_8_52C9880A475C4002B11BC8A2E153EE81"
+local isScalar="IsScalarParameter_11_EA81612E4CFE7ABB1E2351A611997EA1"
+local finishValues={["Rust and wear"]=0,Polish=1,BurnAmount=0}
+local function finishState(component)
+    local values={}
+    local list=component.ListDynParam
+    for i=1,#list do
+        local p=list[i]
+        if p[isScalar] then
+            local key=str(p[matKey])
+            if finishValues[key] and number(p[scalar]) then values[key]=p[scalar] end
+        end
+    end
+    return values
+end
+local function restoreFinish(item)
+    if item:IsActorBeingDestroyed() then return false end
+    local component=item.MaterialDynComponent
+    if not valid(component) then return nil end
+    -- Snapshot names and values because UpdateDynParam rebuilds ListDynParam.
+    local before=finishState(component)
+    if not next(before) then return nil end
+    for name,value in pairs(before) do
+        if value~=finishValues[name] then
+            component:UpdateDynParam({[matKey]=FName(name),[isScalar]=true,[scalar]=finishValues[name],
+                VectorParameter_12_33A11DA14457E338EF9919B9B47CA282={R=0,G=0,B=0,A=0}},false)
+        end
+    end
+    local after=finishState(component)
+    for name in pairs(before) do if after[name]~=finishValues[name] then return false end end
+    if before["Rust and wear"] then component:ResetRustTimer() end
+    item:ForceNetUpdate()
+    return true
+end
+local function overhaul(c,action)
+    local list=inventory(c.car)
+    local failures,finished=0,0
+    local function attempt(fn,...)
+        local ok,result=pcall(fn,...)
+        if not ok or result==false then
+            if not ok and failures==0 then print("[Roadside] Service: "..tostring(result).."\n") end
+            failures=failures+1
+            return false
+        end
+        return result
+    end
+    local water,oil,fuel=0,0,0
+    if action~="finish" then
+        water=attempt(fill,c,list,"water") and 1 or 0
+        oil=attempt(fill,c,list,"oil") and 1 or 0
+        fuel=attempt(fill,c,list,"fuel") and 1 or 0
+    end
+    local charged,tires,empty=0,0,0
+    if action=="overhaul" then
+        local skipped
+        charged,tires,empty,skipped=serviceParts(list)
+        failures=failures+skipped+empty+(charged==0 and 1 or 0)
+        local motor=list.oil
+        if water==1 and valid(motor) and number(motor.Heat) and number(motor.HeatPerfect)
+            and motor.HeatPerfect>0 and motor.Heat>motor.HeatPerfect then
+            attempt(function()
+                motor:ColdingMotor(motor.Heat-motor.HeatPerfect)
+                return motor.Heat<=motor.HeatPerfect+0.01
+            end)
+        end
+    end
+    if action~="fluids" then
+        if attempt(restoreFinish,c.car) then finished=finished+1 end
+        for _,item in ipairs(list.parts) do
+            if item["Is Burned"] then failures=failures+1
+            elseif attempt(restoreFinish,item) then finished=finished+1 end
+        end
+        if finished==0 then failures=failures+1 end
+    end
+    return table.concat({action,finished,water,oil,fuel,charged,tires,empty,failures},":")
 end
 
 -- Supply loose tires only. The game handles fitment when the player mounts them.
@@ -371,13 +505,12 @@ local function apply(c,action,n)
         return on and "on" or "off"
     elseif not c.car then return "nocar"
     elseif action=="bring" then return bring(c)
-    elseif action=="service" then return service(c.car)
+    elseif action=="service" then return table.concat({"serviced",serviceParts(inventory(c.car))},":")
+    elseif action=="overhaul" or action=="fluids" or action=="finish" then return overhaul(c,action)
     elseif action=="spares" then return spares(c)
     elseif action=="fuel" then
         if not c.inside then return "enter" end
-        if not valid(c.pc.BP_DebugMenuComponent) then return "failed" end
-        c.pc.BP_DebugMenuComponent:DebugRefillGas()
-        return "fuel"
+        return fill(c,inventory(c.car),"fuel") and "fuel" or "nofuel"
     end
     return "invalid"
 end
@@ -385,8 +518,8 @@ end
 -- The host grants chat access to the current second player only. Packets never
 -- carry a target object, money amount, file path, address, or executable text.
 local allowed={life=true,food=true,water=true,all=true,protect=true,normal=true,
-    service=true,bring=true,fuel=true,spares=true}
-local vehicleAction={service=true,bring=true,fuel=true,spares=true,cargo=true}
+    service=true,bring=true,fuel=true,spares=true,overhaul=true,fluids=true,finish=true}
+local vehicleAction={service=true,bring=true,fuel=true,spares=true,cargo=true,overhaul=true,fluids=true,finish=true}
 local function execute(c,action,n)
     local result=apply(c,action,n)
     if action~="money" then
@@ -604,9 +737,9 @@ local function handle(time,token,action,n,vehicleId,target,id)
     end
     local protected=s.NoHunger and s.NoThirst and s.NoLife
     if l.role=="guest" then protected=guestProtection end
-    local readOK,summary=pcall(condition,c.car)
+    local readOK,summary,levels=pcall(condition,c.car)
     if not readOK or summary=="-" then summary="-:-:-" end
-    summary=summary..(deliveries[c.player:GetAddress()] and ":1" or ":0")
+    summary=summary..(deliveries[c.player:GetAddress()] and ":1:" or ":0:")..(levels or "-:-:-")
     local response=table.concat({status,c.token,percent("Life"),percent("Hunger"),percent("Thirst"),
         c.wallet and math.floor(c.wallet.Money) or "-",c.car and class(c.car) or "-",
         c.inside and 1 or 0,protected and 1 or 0,carId,l.role,l.peer and 1 or 0,
@@ -666,4 +799,4 @@ LoopInGameThreadWithDelay(160,function()
         if not good then logError(why) end
     end
 end)
-print("[Roadside] Co-op 2.3 ready\n")
+print("[Roadside] Co-op 2.4 ready\n")
