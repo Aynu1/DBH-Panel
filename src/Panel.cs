@@ -20,7 +20,10 @@ partial class Roadside {
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int pid);
     const string Game="DriveBeyondHorizons-Win64-Shipping";
-    readonly string standardFolder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"RoadsideDBH","ipc");
+    static readonly string panelHome=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA") ??
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"RoadsideDBH");
+    readonly string standardFolder=Path.Combine(panelHome,"ipc");
+    bool autoStarted;
     string folder;
     int legacyPid;
     bool legacy,friend,hasPeer,shared,waiting,canSupply,canUndo,canOverhaul;
@@ -48,6 +51,21 @@ partial class Roadside {
         folder=standardFolder;
         using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("Panel.xaml"))
             ui=(Window)XamlReader.Load(stream);
+        var auto=Get<CheckBox>("AutoStart");
+        string off=Path.Combine(panelHome,"autostart.off");
+        auto.IsChecked=!File.Exists(off);
+        auto.Click+=(s,e)=>{
+            try{
+                if(auto.IsChecked==true)File.Delete(off);
+                else File.WriteAllText(off,"");
+                Feedback(auto.IsChecked==true?"При следующем запуске игры Roadside откроется свёрнутым.":
+                    "Автозапуск выключен. Для запуска используйте ярлык Roadside.",Dim);
+            }catch(Exception ex){
+                if(!(ex is IOException || ex is UnauthorizedAccessException))throw;
+                auto.IsChecked=!File.Exists(off);
+                Feedback("Не удалось сохранить настройку автозапуска.",Amber);
+            }
+        };
         double scale=Math.Min(1,Math.Min((SystemParameters.WorkArea.Height-20)/ui.Height,(SystemParameters.WorkArea.Width-20)/ui.Width));
         ui.Height*=scale; ui.Width*=scale;
         Get<Grid>("Header").MouseLeftButtonDown+=(s,e)=>{if(e.ButtonState==System.Windows.Input.MouseButtonState.Pressed)ui.DragMove();};
@@ -163,16 +181,16 @@ partial class Roadside {
         B("Boxes").Content=friend?"К напарнику":"Ко мне";
         bool paint=token.EndsWith("-26",StringComparison.Ordinal) && !legacy;
         bool spawn=paint || (token.EndsWith("-25",StringComparison.Ordinal) && !legacy);
-        T("PaintHint").Text=!connected?"Загрузите поездку.":!paint?"Для покраски перезапустите игру с модом Roadside 2.6.":
+        T("PaintHint").Text=!connected?"Загрузите поездку.":!paint?"Для покраски перезапустите игру с модом Roadside 2.7.":
             !car?"Сначала сядьте за руль нужной машины.":role=="guest"&&!shared?"Хост должен включить «Команды в чате».":
             "На рисунке показан пример. Покраска не меняет износ и полировку.";
         bool parcels=spawn || (token.EndsWith("-23",StringComparison.Ordinal) && !legacy);
         T("SpawnHint").Text=!connected?"Загрузите поездку для создания транспорта.":
-            !spawn?"Перезапустите игру с модом Roadside 2.6.":
+            !spawn?"Перезапустите игру с модом Roadside 2.7.":
             role=="guest"&&!shared?"Хост должен включить «Команды в чате».":
             inside?(friend?"Пусть напарник выйдет из машины.":"Для спавна выйдите из машины."):
             friend?"Транспорт появится перед напарником. Нужна ровная площадка.":"Встаньте на открытом месте и смотрите на горизонт.";
-        T("ParcelHint").Text=connected&&!parcels?"Перезапустите игру для версии 2.6":
+        T("ParcelHint").Text=connected&&!parcels?"Перезапустите игру для версии 2.7":
             role=="guest"?"Попросите хоста перенести заказ":inside?"Остановите машину для выгрузки":"Закрытые заказы  ·  8–100 м";
         T("WalletTitle").Text=friend?"Кошелёк на ПК напарника":"Кошелёк";
         foreach(var b in actions){
@@ -272,7 +290,7 @@ partial class Roadside {
         T("Car").ToolTip=name;
         if(data.Length==18)ReadNavigation(data[17]);
         T("CarHint").Text=!car?(friend?"Пусть напарник сядет за руль нужной машины.":"Сядьте за руль нужной машины хотя бы один раз."):
-            !canOverhaul?"Для полного ремонта перезапустите игру с модом 2.6.":
+            !canOverhaul?"Для полного ремонта перезапустите игру с модом 2.7.":
             "Вода  "+Level(details[4])+"      ·      Масло  "+Level(details[5])+"      ·      Топливо  "+Level(details[6]);
         Enabled();
         string[] code=data[1].Split(':');
@@ -392,6 +410,7 @@ partial class Roadside {
                 }
             }
             if(previousPid!=gamePid){pending=command=null;nextPoll=0;Offline("wait");}
+            if(autoStarted && gamePid==0){ui.Close();return;}
             if(legacy!=(legacyPid!=0 && gamePid==legacyPid)){
                 legacy=!legacy;
                 folder=legacy?Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ipc"):standardFolder;
@@ -439,9 +458,11 @@ partial class Roadside {
     }
     [STAThread] public static void Main(string[] args){
         bool preview=args.Length==2 && args[0]=="--preview";
+        bool auto=args.Length==1 && args[0]=="--auto";
         bool first;
         using(var mutex=new Mutex(true,preview?null:@"Local\RoadsideDBH",out first)){
             if(!first){
+                if(auto)return;
                 if(args.Length==1 && args[0]=="--install")
                     MessageBox.Show("Закройте открытую панель Roadside и повторите установку.");
                 foreach(var p in Process.GetProcessesByName(Process.GetCurrentProcess().ProcessName))
@@ -456,6 +477,11 @@ partial class Roadside {
                 && CheckInstallation(InstalledBin())!="installed" && OfferSetup())return;
             var app=new Application();
             var panel=new Roadside();
+            if(auto){
+                panel.autoStarted=true;
+                panel.ui.ShowActivated=false;
+                panel.ui.WindowState=WindowState.Minimized;
+            }
             if(preview){
                 panel.Update("test|overhaul:42:1:1:1:1:4:0:0|1-23|100|74|54|500|LadaCarNew_C|1|0|1|host|1|1|0|0|100:4:0:1:100:100:100".Split('|'));
                 var view=panel.ui.Content as FrameworkElement;

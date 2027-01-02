@@ -31,11 +31,14 @@ $dest=Join-Path $env:LOCALAPPDATA 'RoadsideDBH'
 if ($LASTEXITCODE) {throw 'Embedded setup failed'}
 if ((Get-Content "$dest\game.txt" -Encoding UTF8) -ne $bin) {throw 'Game location not saved'}
 Test-Detection 'installed'
+if (Test-Path "$dest\autostart.off") {throw 'Autostart disabled by default'}
+New-Item -ItemType File -Path "$dest\autostart.off" | Out-Null
 Rename-Item -LiteralPath "$bin\dwmapi.dll" -NewName 'dwmapi.dll.off'
 Test-Detection 'loader'
 Rename-Item -LiteralPath "$bin\dwmapi.dll.off" -NewName 'dwmapi.dll'
 Set-Content -LiteralPath "$bin\ue4ss\Mods\mods.txt" -Value "Roadside : 1`r`nOther : 1" -Encoding ASCII
 & "$stage\Install.ps1" -GameDir $game -NoShortcut
+if (!(Test-Path "$dest\autostart.off")) {throw 'Autostart preference lost on update'}
 if (!(Select-String 'Other' "$bin\ue4ss\Mods\mods.txt")) {throw 'Existing configuration lost'}
 if ((Get-ChildItem "$dest\Backups" -Recurse -Filter 'Garage.sav').Count -ne 2) {throw 'Backup missing'}
 if (Get-ChildItem "$dest\Backups" -Recurse -Filter 'SteamTicket.sav') {throw 'Ticket copied'}

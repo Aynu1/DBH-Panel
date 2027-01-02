@@ -72,10 +72,30 @@ ground.BoxTraceSingle=function(self,player,start,stop,size)
     return self.occupied
 end
 package.preload.UEHelpers=function()return {GetPlayerController=function()return pc end,GetKismetSystemLibrary=function()return ground end}end
+-- Never start the installed application from the test suite.
+local launches,disabled,installed=0,false,true
+os.execute=function(cmd)
+    assert(cmd==[[start "" /min /d "%LOCALAPPDATA%\RoadsideDBH" "%LOCALAPPDATA%\RoadsideDBH\Roadside.exe" --auto]])
+    launches=launches+1
+    return true
+end
 io.open=function(file,mode)
+    if file:match("autostart%.off$") and not disabled then return nil end
+    if file:match("Roadside%.exe$") and not installed then return nil end
     return {read=function()return request end,write=function(_,s)reply=s:gsub("\n$","");return true end,close=function()return true end}
 end
 dofile("Roadside/Scripts/main.lua")
+assert(launches==1)
+for _=1,2 do tick() end
+assert(launches==1)
+for _,skip in ipairs({"disabled","missing"}) do
+    disabled,installed=skip=="disabled",skip~="missing"
+    local env=setmetatable({LoopInGameThreadWithDelay=function()end},{__index=_G})
+    assert(loadfile("Roadside/Scripts/main.lua","t",env))()
+    assert(launches==1)
+end
+disabled,installed=false,true
+print("One-shot autostart, disabled and missing executable checks passed")
 local id,token=0,"0"
 local function run(action,expected,amount,age,carid,target)
     id=id+1

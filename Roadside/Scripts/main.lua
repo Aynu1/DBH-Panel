@@ -1,6 +1,7 @@
 -- Roadside for Drive Beyond Horizons (Steam 27519596, UE4SS 4)
 local UE = require("UEHelpers")
-local dir = assert(os.getenv("LOCALAPPDATA")).."/RoadsideDBH/ipc/"
+local home = assert(os.getenv("LOCALAPPDATA")).."/RoadsideDBH/"
+local dir = home.."ipc/"
 local lastId, lastError
 local session = tostring(os.time())
 local function valid(obj) return obj and obj:IsValid() end
@@ -990,4 +991,20 @@ LoopInGameThreadWithDelay(160,function()
         if not good then logError(why) end
     end
 end)
-print("[Roadside] Co-op 2.6 ready\n")
+-- Run once during local mod initialization. No command, path or argument
+-- comes from a chat message, an IPC request or a game object.
+local function startPanel()
+    local off=io.open(home.."autostart.off","rb")
+    if off then off:close();return end
+    local exe=io.open(home.."Roadside.exe","rb")
+    if not exe then
+        print("[Roadside] Auto-start skipped: installed Roadside.exe missing\n")
+        return
+    end
+    exe:close()
+    local ok=os.execute([[start "" /min /d "%LOCALAPPDATA%\RoadsideDBH" "%LOCALAPPDATA%\RoadsideDBH\Roadside.exe" --auto]])
+    if not ok then error("Could not launch Roadside.exe") end
+end
+local started,reason=pcall(startPanel)
+if not started then logError(reason) end
+print("[Roadside] Co-op 2.7 ready\n")

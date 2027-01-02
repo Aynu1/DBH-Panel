@@ -49,7 +49,7 @@
      </Canvas>
      <StackPanel Margin="53,0,0,0" VerticalAlignment="Center">
       <TextBlock Text="ROADSIDE" FontSize="17" FontWeight="Bold" FontStyle="Italic"/>
-      <TextBlock Text="DBH  ·  2.6" Style="{StaticResource hint}"/>
+      <TextBlock Text="DBH  ·  2.7" Style="{StaticResource hint}"/>
      </StackPanel>
      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
       <Button Name="Install" Visibility="Collapsed" Content="Установить" Foreground="{StaticResource green}" Width="110" Height="32" Margin="0,0,8,0"/>
@@ -59,10 +59,12 @@
       <Button Name="Quit" Style="{StaticResource small}" Content="&#xE8BB;" ToolTip="Закрыть панель"/>
      </StackPanel>
     </Grid>
-    <StackPanel Orientation="Horizontal" Height="24" Margin="3,0,0,0">
-     <Ellipse Name="Lamp" Width="8" Height="8" Fill="#FFC875" Margin="0,0,8,0"/>
-     <TextBlock Name="Connection" Text="Подключение к игре…" Foreground="{StaticResource dim}" VerticalAlignment="Center" FontSize="13"/>
-    </StackPanel>
+    <Grid Height="24" Margin="3,0,3,0">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <Ellipse Name="Lamp" Width="8" Height="8" Fill="#FFC875" HorizontalAlignment="Left"/>
+     <TextBlock Grid.Column="1" Name="Connection" Text="Подключение к игре…" Foreground="{StaticResource dim}" VerticalAlignment="Center" FontSize="13" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+     <CheckBox Grid.Column="2" Name="AutoStart" Content="Автозапуск" Foreground="{StaticResource dim}" FontSize="12" Margin="6,0,0,0" VerticalAlignment="Center" VerticalContentAlignment="Center" Cursor="Hand" ToolTip="Запускать панель свёрнутой вместе с игрой. F8 открывает окно."/>
+    </Grid>
     <StackPanel Name="ControlsPage">
     <Grid Margin="0,6,0,0" Height="32">
      <Button Name="Self" Height="32" Content="Я" Width="62" HorizontalAlignment="Left"/>

@@ -1,11 +1,20 @@
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
+$env:LOCALAPPDATA=Join-Path $root ('dev\preferences-'+[guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path "$env:LOCALAPPDATA\RoadsideDBH" -Force | Out-Null
 Add-Type -AssemblyName PresentationFramework
 $a=[Reflection.Assembly]::LoadFile("$root\dev\Roadside.exe")
 $t=$a.GetType('Roadside')
 $flags=[Reflection.BindingFlags]'Instance,NonPublic'
 $obj=[Activator]::CreateInstance($t,$true)
 $ui=$t.GetField('ui',$flags).GetValue($obj)
+$auto=$ui.FindName('AutoStart')
+if (!$auto.IsChecked) {throw 'Default autostart'}
+foreach ($enabled in $false,$true) {
+    $auto.IsChecked=$enabled
+    $auto.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+    if ((Test-Path "$env:LOCALAPPDATA\RoadsideDBH\autostart.off") -eq $enabled) {throw 'Autostart marker'}
+}
 function Test-PanelButtons([string]$state,[string[]]$active,[string[]]$inactive){
     [object[]]$arguments=New-Object 'object[]' 1
     $arguments[0]=[string[]]$state.Split('|')

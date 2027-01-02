@@ -6,8 +6,7 @@ using System.Windows;
 
 partial class Roadside {
     static readonly string[] payload={"Install.ps1","main.lua","UE4SS_v4.0.0.zip"};
-    static readonly string installRecord=Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"RoadsideDBH","game.txt");
+    static string installRecord {get{return Path.Combine(panelHome,"game.txt");}}
     string gameBin;
 
     static string InstalledBin(){
@@ -48,13 +47,14 @@ partial class Roadside {
         File.Copy(app.Location,Path.Combine(dir,"Roadside.exe"));
     }
     static bool OfferSetup(){
-        const string title="Установка Roadside 2.6";
+        const string title="Установка Roadside 2.7";
         if(Process.GetProcessesByName(Game).Length!=0){
             MessageBox.Show("Сохраните поездку и закройте игру. Затем запустите установку ещё раз.",title);
             return false;
         }
         if(MessageBox.Show("Установить Roadside и загрузчик UE4SS для Drive Beyond Horizons на этом компьютере?\n\n"+
-            "Установщик сделает резервную копию сохранений, добавит мод в папку игры и создаст ярлык на рабочем столе.",
+            "Установщик сделает резервную копию сохранений, добавит мод в папку игры и создаст ярлык на рабочем столе. "+
+            "По умолчанию панель запускается вместе с игрой. Это можно отключить в окне Roadside.",
             title,MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return false;
         string dir=Path.Combine(Path.GetTempPath(),"Roadside-"+Guid.NewGuid().ToString("N"));
         try{
@@ -69,7 +69,9 @@ partial class Roadside {
                     return false;
                 }
             }
-            MessageBox.Show("Готово. Запустите игру через Steam и откройте Roadside с рабочего стола.",title);
+            MessageBox.Show(File.Exists(Path.Combine(panelHome,"autostart.off"))?
+                "Готово. Автозапуск выключен. Откройте Roadside с рабочего стола.":
+                "Готово. Запустите игру через Steam. Для открытия панели нажмите F8.",title);
             return true;
         }catch(Exception ex){
             MessageBox.Show("Не удалось выполнить установку.\n"+ex.Message,title);

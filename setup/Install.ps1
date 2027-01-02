@@ -93,10 +93,14 @@ if (!$NoShortcut) {
     $shortcut=$shell.CreateShortcut($link)
     $shortcut.TargetPath=$panel
     $shortcut.WorkingDirectory=$dest
-    $shortcut.Description='Roadside 2.6 • F8 — свернуть и вернуть панель'
+    $shortcut.Description='Roadside 2.7 • F8 — свернуть и вернуть панель'
     $shortcut.Save()
 }
 Set-Content -LiteralPath "$dest\game.txt" -Value $bin -Encoding UTF8
-Write-Host "Готово. Запустите игру и откройте Roadside с рабочего стола." -ForegroundColor Green
+if (Test-Path -LiteralPath "$dest\autostart.off") {
+    Write-Host "Готово. Автозапуск выключен. Откройте Roadside с рабочего стола." -ForegroundColor Green
+} else {
+    Write-Host "Готово. Запустите игру и нажмите F8, чтобы открыть панель." -ForegroundColor Green
+}
 Write-Host "Панель — $panel"
 Write-Host "Резервная копия — $backup"
