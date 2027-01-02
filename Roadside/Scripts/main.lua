@@ -19,9 +19,9 @@ local function localPC()
     if valid(pc) and class(pc)=="PlayerControllerBase_C" and pc:IsLocalPlayerController() then return pc end
 end
 local room, channel, cursor, seen, pending, received, guestProtection, tracked
-local deliveries,spawnTime
+local deliveries,spawnTime,paintHistory
 local function reset(key)
-    deliveries,spawnTime={},{}
+    deliveries,spawnTime,paintHistory={},{},{}
     room,channel,cursor,seen,pending,received,guestProtection,tracked=key,nil,0,{},nil,nil,false,{}
 end
 reset()
@@ -75,7 +75,7 @@ local function context(l,friend)
     if not vehicle(car) or not same(car:GetWorld(),l.world) then car=nil end
     return {pc=pc, player=player, stats=stats, wallet=valid(wallet) and wallet or nil,
         car=car, inside=inside, token=table.concat({session,l.world:GetAddress(),player:GetAddress(),
-            l.other and l.other:GetAddress() or 0,friend and 1 or 0,25},"-")}
+            l.other and l.other:GetAddress() or 0,friend and 1 or 0,26},"-")}
 end
 
 local function restore(s,key)
@@ -213,6 +213,110 @@ end
 local matKey="Key_2_9A8C438B4224A6B1657E3997CF43EB5B"
 local scalar="ScalarParameter_8_52C9880A475C4002B11BC8A2E153EE81"
 local isScalar="IsScalarParameter_11_EA81612E4CFE7ABB1E2351A611997EA1"
+local vector="VectorParameter_12_33A11DA14457E338EF9919B9B47CA282"
+-- CarPartEnum in build 27519596. Many unrelated items (lights, pedals, etc.)
+-- also expose "Color", so identify exterior panels by their actual part type.
+local exterior={}
+for _,part in ipairs({1,2,3,4,5,6,23,32,33,34,35,36,46,47,48,54,57,69,70,71,72,73,74,75,78,84}) do
+    exterior[part]=true
+end
+local function paintZone(part)
+    if part==14 or part==15 then return 1 end -- rims and rim trim
+    if exterior[part] then return 0 end
+end
+local function validPaint(n)
+    return number(n) and n%1==0 and n<3*0x1000000
+end
+local function linear(byte)
+    local x=byte/255
+    return x<=0.04045 and x/12.92 or ((x+0.055)/1.055)^2.4
+end
+local function srgb(x)
+    local s=x<=0.0031308 and 12.92*x or 1.055*x^(1/2.4)-0.055
+    return math.floor(math.min(1,math.max(0,s))*255+0.5)
+end
+local function readPaint(item)
+    local component=item.MaterialDynComponent
+    if not valid(component) then return end
+    local list=component.ListDynParam
+    for i=1,#list do
+        local p=list[i]
+        if p[isScalar]==false and str(p[matKey])=="Color" then
+            local c=p[vector]
+            if c and number(c.R) and number(c.G) and number(c.B) and number(c.A) then
+                return {R=c.R,G=c.G,B=c.B,A=c.A},p[scalar]
+            end
+        end
+    end
+end
+local function hexPaint(item)
+    if valid(item) then
+        local c=readPaint(item)
+        if c then return string.format("%02X%02X%02X",srgb(c.R),srgb(c.G),srgb(c.B)) end
+    end
+    return "-"
+end
+local function samePaint(a,b)
+    return a and b and math.abs(a.R-b.R)<0.0001 and math.abs(a.G-b.G)<0.0001
+        and math.abs(a.B-b.B)<0.0001 and math.abs(a.A-b.A)<0.0001
+end
+local function repaint(c,n,undo)
+    if not undo and not validPaint(n) then return "invalid" end
+    local owner,car=c.pc:GetAddress(),c.car
+    local old=paintHistory[owner]
+    if undo and (not old or old.car~=car:GetAddress() or old.model~=class(car)) then return "nopaintundo" end
+    local scope=undo and old.scope or math.floor(n/0x1000000)
+    local saved={car=car:GetAddress(),model=class(car),scope=scope,colors={}}
+    local changed,failed,matched=0,0,0
+    local function applyColor(item,zone)
+        if zone==nil or (scope~=2 and scope~=zone) or item:IsActorBeingDestroyed() then return end
+        local addr=item:GetAddress()
+        local record=undo and old.colors[addr]
+        if undo and (not record or record.model~=class(item)) then return end
+        local before,extra=readPaint(item)
+        if not before then return end
+        if undo and not samePaint(before,record.after) then return end
+        matched=matched+1
+        local dest=undo and record.before or {R=linear((n>>16)&255),G=linear((n>>8)&255),B=linear(n&255),A=before.A}
+        if samePaint(before,dest) then return end
+        item.MaterialDynComponent:UpdateDynParam({[matKey]=FName("Color"),[vector]=dest,
+            [scalar]=extra or 0,[isScalar]=false},false)
+        local applied=readPaint(item)
+        if not samePaint(applied,dest) then failed=failed+1;return end
+        changed=changed+1
+        if undo then old.colors[addr]=nil
+        else saved.colors[addr]={model=class(item),before=before,after=applied} end
+        item:ForceNetUpdate()
+    end
+    local function attempt(item,zone)
+        local ok,err=pcall(applyColor,item,zone)
+        if not ok then
+            if failed==0 then print("[Roadside] Paint: "..tostring(err).."\n") end
+            failed=failed+1
+        end
+    end
+    local parts=inventory(car).parts
+    attempt(car,0)
+    for _,item in ipairs(parts) do
+        if not item["Is Burned"] then attempt(item,paintZone(item.CarPart)) end
+    end
+    if changed>0 and not undo then paintHistory[owner]=saved end
+    if undo and not next(old.colors) then paintHistory[owner]=nil end
+    if changed==0 and failed==0 then
+        if undo then return "nopaintundo" end
+        return matched>0 and "samepaint" or "nocolor"
+    end
+    return table.concat({undo and "unpainted" or "painted",changed,failed},":")
+end
+local function paintPreview(car)
+    local slots=car.CarEquipableComponents
+    local rim
+    for i=1,#slots do
+        local item=valid(slots[i]) and slots[i].AttachedCarEquipableActor
+        if valid(item) and item.CarPart==14 then rim=item;break end
+    end
+    return hexPaint(car)..":"..hexPaint(rim)
+end
 local finishValues={["Rust and wear"]=0,Polish=1,BurnAmount=0}
 local function finishState(component)
     local values={}
@@ -236,7 +340,7 @@ local function restoreFinish(item)
     for name,value in pairs(before) do
         if value~=finishValues[name] then
             component:UpdateDynParam({[matKey]=FName(name),[isScalar]=true,[scalar]=finishValues[name],
-                VectorParameter_12_33A11DA14457E338EF9919B9B47CA282={R=0,G=0,B=0,A=0}},false)
+                [vector]={R=0,G=0,B=0,A=0}},false)
         end
     end
     local after=finishState(component)
@@ -574,6 +678,7 @@ local function apply(c,action,n)
         s:SetNoLife(on)
         return on and "on" or "off"
     elseif not c.car then return "nocar"
+    elseif action=="paint" or action=="unpaint" then return repaint(c,n,action=="unpaint")
     elseif action=="bring" then return bring(c)
     elseif action=="service" then return table.concat({"serviced",serviceParts(inventory(c.car))},":")
     elseif action=="overhaul" or action=="fluids" or action=="finish" then return overhaul(c,action)
@@ -588,13 +693,15 @@ end
 -- The host grants chat access to the current second player only. Packets never
 -- carry a target object, money amount, file path, address, or executable text.
 local allowed={life=true,food=true,water=true,all=true,protect=true,normal=true,
-    service=true,bring=true,fuel=true,spares=true,overhaul=true,fluids=true,finish=true}
+    service=true,bring=true,fuel=true,spares=true,overhaul=true,fluids=true,finish=true,unpaint=true}
 local function decodeCommand(cmd)
     if allowed[cmd] then return cmd,0 end
     local id=tonumber(cmd:match("^spawn:([1-9]%d?)$"))
     if id and spawnTypes[id] then return "spawn",id end
+    local rgb=cmd:match("^paint:(%d+)$")
+    if rgb and #rgb<=8 and validPaint(tonumber(rgb)) then return "paint",tonumber(rgb) end
 end
-local vehicleAction={service=true,bring=true,fuel=true,spares=true,cargo=true,overhaul=true,fluids=true,finish=true}
+local vehicleAction={service=true,bring=true,fuel=true,spares=true,cargo=true,overhaul=true,fluids=true,finish=true,paint=true,unpaint=true}
 local function execute(c,action,n)
     local result=apply(c,action,n)
     if action~="money" then
@@ -694,12 +801,15 @@ local function command(l,c,action,n,id,friend)
     if action=="boxes" or action=="cargo" or action=="unboxmove" then
         return parcels(l,c,action)
     end
-    if not allowed[action] and not (action=="spawn" and spawnTypes[n]) then return "invalid" end
+    local wire=action
+    if action=="spawn" and spawnTypes[n] or action=="paint" and validPaint(n) then
+        wire=action..":"..n
+    elseif not allowed[action] then return "invalid" end
     if l.role=="guest" then
         if not channel or not l.other then return "locked" end
         if pending then return "waiting" end
         local short=id:sub(1,8)
-        send(l,channel,short,action=="spawn" and "spawn:"..n or action)
+        send(l,channel,short,wire)
         pending={id=short,time=os.time()}
         return "waiting"
     end
@@ -817,6 +927,10 @@ local function handle(time,token,action,n,vehicleId,target,id)
     local readOK,summary,levels=pcall(condition,c.car)
     if not readOK or summary=="-" then summary="-:-:-" end
     summary=summary..(deliveries[c.player:GetAddress()] and ":1:" or ":0:")..(levels or "-:-:-")
+    if c.car and action=="poll" and n=="22001" then
+        local ok,colors=pcall(paintPreview,c.car)
+        if ok then summary=summary..":"..colors end
+    end
     local response=table.concat({status,c.token,percent("Life"),percent("Hunger"),percent("Thirst"),
         c.wallet and math.floor(c.wallet.Money) or "-",c.car and class(c.car) or "-",
         c.inside and 1 or 0,protected and 1 or 0,carId,l.role,l.peer and 1 or 0,
@@ -876,4 +990,4 @@ LoopInGameThreadWithDelay(160,function()
         if not good then logError(why) end
     end
 end)
-print("[Roadside] Co-op 2.5 ready\n")
+print("[Roadside] Co-op 2.6 ready\n")

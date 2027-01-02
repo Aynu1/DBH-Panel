@@ -246,6 +246,53 @@ run("fluids","fluids:0:1:1:0:0:0:0:1")
 motor.GasType={4,0}
 pc.Vehicle=nil
 print("Full service, seated operation, fluids, finish, repeated calls and protection of attachments passed")
+local vec="VectorParameter_12_33A11DA14457E338EF9919B9B47CA282"
+local function paintable(obj,part,r,g,b)
+    obj.CarPart=part
+    local mat=paint()
+    obj.MaterialDynComponent=mat
+    mat.ListDynParam[1]={[key]="Color",[flag]=false,[scalar]=0.5,[vec]={R=r,G=g,B=b,A=0.8}}
+    mat.ListDynParam[5]={[key]="Color2",[flag]=false,[vec]={R=0.8,G=0.3,B=0.1,A=1}}
+    local original=mat.UpdateDynParam
+    function mat:UpdateDynParam(data,add)
+        if data[key]~="Color" then return original(self,data,add) end
+        assert(not add and data[flag]==false and data[scalar]==0.5 and data[vec].A==0.8)
+        self.ListDynParam[1]=data
+    end
+    return mat.ListDynParam
+end
+local body=paintable(car,nil,1,0,0)
+local disk=paintable(rim,14,0,0,1)
+local door=object{name="Door_C",IsA=function()return false end}
+local doorColors=paintable(door,1,0.3,0.25,0)
+local lamp=object{name="Lamp_C",IsA=function()return false end}
+local lampColors=paintable(lamp,24,1,1,1)
+local mounts=car.CarEquipableComponents
+mounts[#mounts+1]=object{AttachedCarEquipableActor=lamp}
+mounts[#mounts+1]=object{AttachedCarEquipableActor=door}
+run("poll","ready",22001)
+assert(reply:find(":FF0000:0000FF|",1,true))
+run("paint","changed",0x112233,0,1)
+run("paint","invalid",0x3000000)
+run("paint","painted:2:0",0x0080ff)
+assert(math.abs(body[1][vec].G-0.21586)<0.0001 and doorColors[1][vec].B==1)
+assert(disk[1][vec].G==0 and lampColors[1][vec].G==1 and body[5][vec].R==0.8 and body[2][scalar]==0.84)
+run("paint","samepaint",0x0080ff)
+run("unpaint","unpainted:2:0")
+assert(doorColors[1][vec].R==0.3 and body[1][vec].R==1)
+run("unpaint","nopaintundo")
+run("paint","painted:1:0",0x1000000)
+assert(body[1][vec].R==1 and disk[1][vec].B==0 and disk[1][vec].A==0.8)
+run("paint","painted:3:0",0x2ffffff)
+body[1][vec].G=0.125
+mounts[#mounts].AttachedCarEquipableActor=nil
+run("unpaint","unpainted:1:0")
+assert(body[1][vec].G==0.125 and doorColors[1][vec].R==1 and disk[1][vec].R==0)
+table.remove(mounts);table.remove(mounts)
+run("paint","painted:1:0",0)
+assert(body[1][vec].R==0 and body[1][vec].G==0 and body[1][vec].B==0)
+assert(occupied.AttachedCarEquipableActor==tire and tire.Wear==46 and battery.Capacity==50)
+print("Paint scopes, original colors, black, sRGB, undo, material and component isolation passed")
 stats.IsDead=true
 run("all","dead")
 stats.IsDead=false
@@ -431,6 +478,15 @@ client("overhaul","waiting")
 run("poll","ready")
 client("poll","overhaul:2:1:1:1:1:1:3:3")
 peer.Vehicle=nil
+client("paint","invalid",0x3000000)
+client("paint","waiting",0x2ff0000)
+run("poll","ready")
+client("poll","painted:2:0")
+assert(body[1][vec].R==1 and disk[1][vec].R==1)
+client("unpaint","waiting")
+run("poll","ready")
+client("poll","unpainted:2:0")
+assert(body[1][vec].R==0 and disk[1][vec].R==0)
 now=clock()+5
 os.time=function()return now end
 client("spawn","invalid",22)

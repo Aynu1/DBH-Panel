@@ -72,12 +72,14 @@ partial class Roadside {
             stats.Children.Add(new Button{Tag=new[]{"life","food","water"}[i],Height=78,Content=stack,Margin=new Thickness(4,0,4,0)});
         }
         actions=stats.Children.Cast<Button>().Concat(new[]{B("All"),B("Protect"),B("Plus"),B("Fast"),B("Bring"),B("Repair"),B("Spares"),B("Fuel"),B("Share"),
-            B("Boxes"),B("Cargo"),B("UndoBoxes"),B("Overhaul"),B("Finish"),B("Fluids"),B("Spawn")}).ToArray();
+            B("Boxes"),B("Cargo"),B("UndoBoxes"),B("Overhaul"),B("Finish"),B("Fluids"),B("Spawn"),
+            B("PaintApply"),B("PaintUndo")}).ToArray();
         B("Self").Click+=(s,e)=>SelectTarget(false);
         B("Friend").Click+=(s,e)=>SelectTarget(true);
         foreach(var b in actions)b.Click+=Click;
         InitNavigation();
         InitSpawn();
+        InitPaint();
         Offline("wait");
         timer.Interval=TimeSpan.FromMilliseconds(50);
         timer.Tick+=(s,e)=>Tick();
@@ -114,6 +116,7 @@ partial class Roadside {
         B("Spawn").Content="Создать  ·  "+vehicleNames[id];
     }
     void ToggleSpawn(){
+        if(paintVisible)TogglePaint();
         if(mapVisible)ToggleMap();
         spawnVisible=!spawnVisible;
         Get<StackPanel>("MainPage").Visibility=spawnVisible?Visibility.Collapsed:Visibility.Visible;
@@ -158,14 +161,18 @@ partial class Roadside {
         B("Share").Content=shared?"Команды в чате  ·  вкл":"Команды в чате  ·  выкл";
         B("Bring").Content=friend?"Вызвать к напарнику":"Вызвать ко мне";
         B("Boxes").Content=friend?"К напарнику":"Ко мне";
-        bool spawn=token.EndsWith("-25",StringComparison.Ordinal) && !legacy;
+        bool paint=token.EndsWith("-26",StringComparison.Ordinal) && !legacy;
+        bool spawn=paint || (token.EndsWith("-25",StringComparison.Ordinal) && !legacy);
+        T("PaintHint").Text=!connected?"Загрузите поездку.":!paint?"Для покраски перезапустите игру с модом Roadside 2.6.":
+            !car?"Сначала сядьте за руль нужной машины.":role=="guest"&&!shared?"Хост должен включить «Команды в чате».":
+            "На рисунке показан пример. Покраска не меняет износ и полировку.";
         bool parcels=spawn || (token.EndsWith("-23",StringComparison.Ordinal) && !legacy);
         T("SpawnHint").Text=!connected?"Загрузите поездку для создания транспорта.":
-            !spawn?"Перезапустите игру с модом Roadside 2.5.":
+            !spawn?"Перезапустите игру с модом Roadside 2.6.":
             role=="guest"&&!shared?"Хост должен включить «Команды в чате».":
             inside?(friend?"Пусть напарник выйдет из машины.":"Для спавна выйдите из машины."):
             friend?"Транспорт появится перед напарником. Нужна ровная площадка.":"Встаньте на открытом месте и смотрите на горизонт.";
-        T("ParcelHint").Text=connected&&!parcels?"Перезапустите игру для версии 2.5":
+        T("ParcelHint").Text=connected&&!parcels?"Перезапустите игру для версии 2.6":
             role=="guest"?"Попросите хоста перенести заказ":inside?"Остановите машину для выгрузки":"Закрытые заказы  ·  8–100 м";
         T("WalletTitle").Text=friend?"Кошелёк на ПК напарника":"Кошелёк";
         foreach(var b in actions){
@@ -174,6 +181,8 @@ partial class Roadside {
             if(act=="share")can&=role=="host" && hasPeer;
             if(act=="bring")can&=car&&!inside;
             if(act=="spawn")can&=spawn&&!inside;
+            if(act=="paint")can&=car && paint && validColor;
+            if(act=="unpaint")can&=car && paint;
             if(act=="service")can&=car&&!legacy;
             if(act=="overhaul" || act=="fluids" || act=="finish")can&=car && canOverhaul && !legacy;
             if(act=="spares")can&=car&&!inside&&!legacy&&canSupply;
@@ -216,6 +225,7 @@ partial class Roadside {
         T("Balance").Text=T("Car").Text="—";
         for(int i=0;i<3;i++){values[i].Text="—";bars[i].Width=0;}
         T("CarHint").Text="Сначала сядьте за руль нужной машины.";
+        UpdatePaint("—",new string[0]);
         B("Protect").Content="Защита  ·  —";B("Protect").Foreground=Dim;
         Feedback(info,Dim); Enabled();
     }
@@ -249,10 +259,11 @@ partial class Roadside {
         if(model.EndsWith("_C"))model=model.Substring(0,model.Length-2);
         string name=car?model.Replace("CarNew","").Replace("BP_","").Replace("_"," "):"Не выбрана";
         var details=data.Length>=17?data[16].Split(':'):new string[0];
+        UpdatePaint(name,details);
         canSupply=true;
         int fitted,missing;
         canUndo=details.Length>=4 && details[3]=="1";
-        canOverhaul=details.Length==7;
+        canOverhaul=details.Length>=7;
         if(car && details.Length>=3 && int.TryParse(details[1],out fitted) && int.TryParse(details[2],out missing)){
             canSupply=missing>0;
             name+="   ·   АКБ "+(details[0]=="-"?"—":details[0]+"%")+"   ·   Шины "+fitted+"/"+(fitted+missing);
@@ -261,7 +272,7 @@ partial class Roadside {
         T("Car").ToolTip=name;
         if(data.Length==18)ReadNavigation(data[17]);
         T("CarHint").Text=!car?(friend?"Пусть напарник сядет за руль нужной машины.":"Сядьте за руль нужной машины хотя бы один раз."):
-            !canOverhaul?"Для полного ремонта перезапустите игру с модом 2.5.":
+            !canOverhaul?"Для полного ремонта перезапустите игру с модом 2.6.":
             "Вода  "+Level(details[4])+"      ·      Масло  "+Level(details[5])+"      ·      Топливо  "+Level(details[6]);
         Enabled();
         string[] code=data[1].Split(':');
@@ -278,6 +289,13 @@ partial class Roadside {
             case "on":Feedback("Включена защита здоровья, сытости и воды.",Green);return;
             case "off":Feedback("Защита отключена.",Green);return;
             case "brought":Feedback("Команда перемещения отправлена машине.",Green);return;
+            case "painted":case "unpainted":
+                if(code.Length==3)Feedback((code[0]=="painted"?"Перекрашено деталей — ":"Восстановлен цвет деталей — ")+code[1]+
+                    (code[2]=="0"?".":". Не подтверждено — "+code[2]+"."),code[2]=="0"?Green:Amber);
+                return;
+            case "nopaintundo":Feedback("Для этой машины нет покраски, которую можно отменить.",Dim);return;
+            case "samepaint":Feedback("Выбранный цвет уже нанесён.",Dim);return;
+            case "nocolor":Feedback("У выбранных деталей не найдено доступного цвета.",Amber);return;
             case "created":
                 int id;
                 if(code.Length==2 && int.TryParse(code[1],out id) && id>0 && id<vehicleNames.Length && vehicleNames[id]!=null)
@@ -335,6 +353,10 @@ partial class Roadside {
         string act=(string)b.Tag;
         amount=0;
         if(act=="spawn")amount=modelId;
+        if(act=="paint"){
+            if(!validColor)return;
+            amount=(paintScope<<24)|paintRgb;
+        }
         if(act=="money"){
             var box=Get<TextBox>("Amount");
             if(b==B("Fast"))amount=100000;

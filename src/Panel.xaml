@@ -49,7 +49,7 @@
      </Canvas>
      <StackPanel Margin="53,0,0,0" VerticalAlignment="Center">
       <TextBlock Text="ROADSIDE" FontSize="17" FontWeight="Bold" FontStyle="Italic"/>
-      <TextBlock Text="DBH  ·  2.5" Style="{StaticResource hint}"/>
+      <TextBlock Text="DBH  ·  2.6" Style="{StaticResource hint}"/>
      </StackPanel>
      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
       <Button Name="Install" Visibility="Collapsed" Content="Установить" Foreground="{StaticResource green}" Width="110" Height="32" Margin="0,0,8,0"/>
@@ -112,10 +112,11 @@
        <Button Name="Overhaul" Tag="overhaul" Content="Полный ремонт" Width="186" HorizontalAlignment="Left" Background="{StaticResource green}" Foreground="#141C0D" ToolTip="Обслужить АКБ и шины, долить воду, масло и топливо, охладить перегретый мотор и восстановить отделку установленных деталей."/>
        <Button Name="Bring" Tag="bring" Content="Вызвать ко мне" Width="186" HorizontalAlignment="Right" ToolTip="Выйдите из машины. Оставьте 7 метров свободного места впереди."/>
       </Grid>
-      <Grid Margin="0,0,0,7">
-       <Button Name="Fluids" Tag="fluids" Content="Долить жидкости" Width="186" HorizontalAlignment="Left" ToolTip="Вода в радиатор, масло в двигатель и топливо в бак. Смеси и ёмкости с подключённым шлангом пропускаются."/>
-       <Button Name="Finish" Tag="finish" Content="Кузов и полировка" Width="186" HorizontalAlignment="Right" ToolTip="Убрать ржавчину и следы износа, отполировать кузов и установленные детали. Цвет сохранится."/>
-      </Grid>
+      <UniformGrid Columns="3" Margin="-3,0,-3,7">
+       <Button Name="Fluids" Tag="fluids" Content="Жидкости" Margin="3,0" ToolTip="Вода в радиатор, масло в двигатель и топливо в бак. Смеси и ёмкости с подключённым шлангом пропускаются."/>
+       <Button Name="Finish" Tag="finish" Content="Полировка" Margin="3,0" ToolTip="Убрать ржавчину и следы износа, отполировать кузов и установленные детали. Цвет сохранится."/>
+       <Button Name="PaintOpen" Content="Покраска" Margin="3,0" Foreground="{StaticResource green}" ToolTip="Выбрать цвет кузова и дисков"/>
+      </UniformGrid>
       <Grid>
        <Button Name="Repair" Tag="service" Content="Заряд и шины" HorizontalAlignment="Left" Width="131" ToolTip="Зарядить аккумулятор и пополнить ресурс установленных шин"/>
        <Button Name="Spares" Tag="spares" Content="Выдать шины" HorizontalAlignment="Left" Margin="137,0,0,0" Width="128" ToolTip="Поставить недостающие шины перед персонажем. Установите их на диски вручную."/>
@@ -136,6 +137,56 @@
       </Grid>
      </StackPanel>
     </Border>
+    </StackPanel>
+    <StackPanel Name="PaintPage" Visibility="Collapsed">
+     <Grid Margin="2,12,2,0">
+      <Button Name="PaintBack" Content="‹  Назад" HorizontalAlignment="Left" Height="30" Width="82"/>
+      <TextBlock Text="Покраска" HorizontalAlignment="Center" Style="{StaticResource section}" VerticalAlignment="Center"/>
+      <TextBlock Name="PaintCar" HorizontalAlignment="Right" Style="{StaticResource hint}" MaxWidth="134" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+     </Grid>
+     <Border Style="{StaticResource card}" Padding="16,8,16,12">
+      <StackPanel>
+       <Canvas Width="374" Height="132">
+        <Ellipse Canvas.Left="22" Canvas.Top="106" Width="330" Height="15" Fill="#0A0D11"/>
+        <Path Name="PreviewBody" Stroke="#10161D" StrokeThickness="1.5" Data="M18,94 L21,69 Q23,64 46,61 L84,56 126,31 Q135,26 157,26 L207,26 Q222,27 232,34 L270,58 319,64 Q346,68 353,81 L355,98 333,103 327,103 A32,32 0 1 0 263,103 L112,103 A32,32 0 1 0 48,103 L24,101 Z"/>
+        <Path Fill="#162331" Stroke="#10161D" StrokeThickness="3" Data="M101,57 L135,35 149,32 174,32 172,57 Z M182,32 L207,32 Q219,33 227,38 L257,58 181,57 Z"/>
+        <Path Fill="#486176" Opacity=".56" Data="M112,54 L140,36 162,35 142,54 Z M185,36 L208,36 220,40 204,55 184,55 Z"/>
+        <Path Stroke="#66FFFFFF" StrokeThickness="2" Data="M26,70 Q170,60 327,69 M118,97 L253,95"/>
+        <Path Stroke="#55071117" StrokeThickness="1.5" Data="M177,59 L176,94 M250,60 L247,93 129,94 122,60 M131,70 L148,70"/>
+        <Path Fill="#4D040D15" Data="M112,88 L253,82 250,92 120,96 Z M23,89 L46,89 44,98 23,96 Z M328,91 L353,87 354,96 330,99 Z"/>
+        <Path Fill="#FFE7A6" Data="M318,70 L342,74 349,82 324,79 Z"/>
+        <Path Fill="#FF5454" Data="M22,71 L45,70 40,78 21,79 Z"/>
+        <Path Fill="#090D11" Data="M53,93 A27,27 0 1 0 107,93 A27,27 0 1 0 53,93 M268,93 A27,27 0 1 0 322,93 A27,27 0 1 0 268,93"/>
+        <Path Name="PreviewRims" Stroke="#99B6C7D2" StrokeThickness="1.5" Data="M61,93 A19,19 0 1 0 99,93 A19,19 0 1 0 61,93 M276,93 A19,19 0 1 0 314,93 A19,19 0 1 0 276,93"/>
+        <Path Stroke="#9910151B" StrokeThickness="3" Data="M80,75 L80,111 M62,93 L98,93 M67,80 L93,106 M67,106 L93,80 M295,75 L295,111 M277,93 L313,93 M282,80 L308,106 M282,106 L308,80"/>
+       </Canvas>
+       <UniformGrid Columns="3" Margin="-3,2,-3,0">
+        <Button Name="PaintBody" Content="Кузов" Height="34" Margin="3,0"/>
+        <Button Name="PaintRims" Content="Диски" Height="34" Margin="3,0"/>
+        <Button Name="PaintBoth" Content="Вместе" Height="34" Margin="3,0"/>
+       </UniformGrid>
+      </StackPanel>
+     </Border>
+     <Border Style="{StaticResource card}">
+      <StackPanel>
+       <Grid>
+        <TextBlock Text="Палитра" Style="{StaticResource section}" VerticalAlignment="Center"/>
+        <Button Name="SampleColor" Height="28" Width="182" FontSize="12" HorizontalAlignment="Right" ToolTip="Взять текущий цвет кузова или первого диска"/>
+       </Grid>
+       <UniformGrid Name="Swatches" Columns="8" Margin="-3,9,-3,10"/>
+       <Grid>
+        <Border Width="35" Height="34" Name="PaintChip" CornerRadius="7" HorizontalAlignment="Left"/>
+        <TextBox Name="HexCode" FontSize="16" FontFamily="Consolas" HorizontalAlignment="Left" Margin="44,0,0,0" MaxLength="7" Width="115" Padding="8,0" Height="34" Foreground="White" Background="#11161C" BorderThickness="1" BorderBrush="#414C5B" VerticalContentAlignment="Center" CaretBrush="White" ToolTip="Код цвета HEX, например #FF6600"/>
+        <TextBlock Name="PaintCodeHint" Style="{StaticResource hint}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+       </Grid>
+       <StackPanel Name="RgbRows" Margin="0,8,0,0"/>
+      </StackPanel>
+     </Border>
+     <Grid Margin="0,12,0,0">
+      <Button Name="PaintApply" Tag="paint" Content="Покрасить" Background="{StaticResource green}" Foreground="#141C0D" Width="240" Height="42" HorizontalAlignment="Left"/>
+      <Button Name="PaintUndo" Tag="unpaint" Content="Вернуть цвет" Width="162" Height="42" HorizontalAlignment="Right" ToolTip="Отменить последнюю покраску выбранной машины в этой сессии"/>
+     </Grid>
+     <TextBlock Name="PaintHint" Style="{StaticResource hint}" Margin="3,10,3,0" TextWrapping="Wrap"/>
     </StackPanel>
     <StackPanel Name="SpawnPage" Visibility="Collapsed">
      <Grid Margin="3,14,3,0">

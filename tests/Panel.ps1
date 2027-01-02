@@ -46,6 +46,28 @@ Test-PanelButtons 't|ready|3|55|44|33|50|Lada_C|1|0|88|guest|0|1|0|0' @('Plus','
 Test-PanelButtons 't|waiting|3|55|44|33|50|Lada_C|1|0|88|guest|0|1|1|0' @() @('All','Fuel','Repair','Plus')
 Test-PanelButtons 't|crowd' @() @('Self','Friend','Share','All','Fuel','Plus')
 'UI checks passed'
+function Invoke-PanelClick([string]$name) {
+    $ui.FindName($name).RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+}
+Test-PanelButtons 't|ready|2-25|85|50|100|100|Lada_C|0|0|88|host|1|0|0|0|100:1:3:1:39:12:80' @('PaintOpen') @('PaintApply','PaintUndo')
+Invoke-PanelClick 'PaintOpen'
+Test-PanelButtons 't|ready|2-26|85|50|100|100|Lada_C|1|0|88|guest|0|0|0|0|100:1:3:1:39:12:80:FF0000:00FFFF' @('SampleColor') @('PaintApply','PaintUndo')
+Test-PanelButtons 't|ready|2-26|85|50|100|100|Lada_C|1|0|88|guest|0|1|0|0|100:1:3:1:39:12:80:FF0000:00FFFF' @('PaintApply','PaintUndo','SpawnToggle','Overhaul') @('Spawn')
+if ($ui.FindName('Swatches').Children.Count -ne 24) {throw 'Palette size'}
+Invoke-PanelClick 'PaintRims'
+Invoke-PanelClick 'SampleColor'
+if ($ui.FindName('HexCode').Text -ne '#00FFFF') {throw 'Wrong sample'}
+$ui.FindName('HexCode').Text='#zzz'
+if ($ui.FindName('PaintApply').IsEnabled) {throw 'Invalid HEX accepted'}
+$ui.FindName('HexCode').Text='0022aa'
+if (!$ui.FindName('PaintApply').IsEnabled -or $ui.FindName('PreviewRims').Fill.Color.B -ne 170 -or $ui.FindName('PreviewBody').Fill.Color.R -ne 255) {throw 'Paint preview'}
+if ($t.GetField('queue',$flags).GetValue($obj)) {throw 'Preview sent a command'}
+Invoke-PanelClick 'PaintApply'
+if ($t.GetField('amount',$flags).GetValue($obj) -ne 0x10022aa -or $t.GetField('queue',$flags).GetValue($obj) -ne 'paint') {throw 'Encoded paint command'}
+$t.GetField('queue',$flags).SetValue($obj,$null)
+Invoke-PanelClick 'PaintBack'
+if($ui.FindName('PaintPage').Visibility -ne 'Collapsed') {throw 'Paint navigation'}
+'Color selection, preview, HEX validation, guest permissions and application passed'
 Test-PanelButtons 't|ready|2-23|85|50|100|100|Lada_C|1|0|88|host|1|0|0|0|100:1:3:1' @('Fuel') @('Overhaul','Fluids','Finish')
 Test-PanelButtons 't|ready|2-23|85|50|100|100|Lada_C|1|0|88|host|1|0|0|0|100:1:3:1:39:12:80' @('Overhaul','Fluids','Finish','Fuel','UndoBoxes') @('Bring','Spares')
 if (!$ui.FindName('CarHint').Text.Contains('39%')) {throw 'Missing fluid level'}
