@@ -48,12 +48,13 @@
       <Path Fill="#C1F574" Data="M0,32 L15,6 L26,6 L11,32 Z M16,32 L30,8 L42,32 L31,32 L29,26 L26,32 Z"/>
      </Canvas>
      <StackPanel Margin="53,0,0,0" VerticalAlignment="Center">
-      <TextBlock Text="ROADSIDE" FontSize="19" FontWeight="Bold" FontStyle="Italic"/>
-      <TextBlock Text="Drive Beyond Horizons  ·  2.4" Style="{StaticResource hint}"/>
+      <TextBlock Text="ROADSIDE" FontSize="17" FontWeight="Bold" FontStyle="Italic"/>
+      <TextBlock Text="DBH  ·  2.5" Style="{StaticResource hint}"/>
      </StackPanel>
      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
       <Button Name="Install" Visibility="Collapsed" Content="Установить" Foreground="{StaticResource green}" Width="110" Height="32" Margin="0,0,8,0"/>
-      <Button Name="MapToggle" Content="Поиск авто" Foreground="{StaticResource green}" Width="110" Height="32" Margin="0,0,8,0"/>
+      <Button Name="SpawnToggle" Content="Спавн авто" Foreground="{StaticResource green}" Width="94" Height="32" Margin="0,0,5,0"/>
+      <Button Name="MapToggle" Content="Поиск авто" Foreground="{StaticResource green}" Width="94" Height="32" Margin="0,0,3,0"/>
       <Button Name="HidePanel" Style="{StaticResource small}" Content="&#xE921;" ToolTip="Свернуть (F8)"/>
       <Button Name="Quit" Style="{StaticResource small}" Content="&#xE8BB;" ToolTip="Закрыть панель"/>
      </StackPanel>
@@ -70,6 +71,7 @@
      <Button Name="Share" Height="32" Tag="share" Width="214" HorizontalAlignment="Right" Content="Команды в чате  ·  выкл"
         ToolTip="Разрешить второму игроку использовать свою панель. Приглашение, команды и ответы появятся в игровом чате."/>
     </Grid>
+    <StackPanel Name="MainPage">
     <Border Style="{StaticResource card}">
      <StackPanel>
       <Grid>
@@ -134,6 +136,17 @@
       </Grid>
      </StackPanel>
     </Border>
+    </StackPanel>
+    <StackPanel Name="SpawnPage" Visibility="Collapsed">
+     <Grid Margin="3,14,3,0">
+      <TextBlock Style="{StaticResource section}" Text="Выберите транспорт"/>
+      <TextBlock Name="SpawnCount" Style="{StaticResource hint}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+     </Grid>
+     <TextBlock Name="SpawnHint" Style="{StaticResource hint}" Margin="3,5,0,10"/>
+     <UniformGrid Name="ModelButtons" Columns="2" Margin="-3,0,-3,0"/>
+     <Button Name="Spawn" Tag="spawn" Height="42" Margin="0,12,0,0" Background="{StaticResource green}" Foreground="#141C0D" Content="Создать перед собой"/>
+     <TextBlock Style="{StaticResource hint}" Margin="3,8,0,0" Text="Новая машина появится в 10 м. Прежняя останется на месте."/>
+    </StackPanel>
     <TextBlock Name="Feedback" Text="F8 сворачивает и возвращает панель." TextWrapping="Wrap" Foreground="{StaticResource dim}" Margin="3,13,3,0" FontSize="13"/>
     </StackPanel>
     <StackPanel Name="MapPage" Visibility="Collapsed">

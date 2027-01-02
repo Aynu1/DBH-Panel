@@ -29,6 +29,8 @@ partial class Roadside {
     }
     void SetupButton(bool show){
         if(show && mapVisible)ToggleMap();
+        if(show && spawnVisible)ToggleSpawn();
+        B("SpawnToggle").Visibility=show?Visibility.Collapsed:Visibility.Visible;
         B("Install").Visibility=show?Visibility.Visible:Visibility.Collapsed;
         B("MapToggle").Visibility=show?Visibility.Collapsed:Visibility.Visible;
     }
@@ -45,7 +47,7 @@ partial class Roadside {
         File.Copy(app.Location,Path.Combine(dir,"Roadside.exe"));
     }
     static bool OfferSetup(){
-        const string title="Установка Roadside 2.4";
+        const string title="Установка Roadside 2.5";
         if(Process.GetProcessesByName(Game).Length!=0){
             MessageBox.Show("Сохраните поездку и закройте игру. Затем запустите установку ещё раз.",title);
             return false;

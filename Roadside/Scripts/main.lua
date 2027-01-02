@@ -19,9 +19,9 @@ local function localPC()
     if valid(pc) and class(pc)=="PlayerControllerBase_C" and pc:IsLocalPlayerController() then return pc end
 end
 local room, channel, cursor, seen, pending, received, guestProtection, tracked
-local deliveries
+local deliveries,spawnTime
 local function reset(key)
-    deliveries={}
+    deliveries,spawnTime={},{}
     room,channel,cursor,seen,pending,received,guestProtection,tracked=key,nil,0,{},nil,nil,false,{}
 end
 reset()
@@ -75,7 +75,7 @@ local function context(l,friend)
     if not vehicle(car) or not same(car:GetWorld(),l.world) then car=nil end
     return {pc=pc, player=player, stats=stats, wallet=valid(wallet) and wallet or nil,
         car=car, inside=inside, token=table.concat({session,l.world:GetAddress(),player:GetAddress(),
-            l.other and l.other:GetAddress() or 0,friend and 1 or 0,23},"-")}
+            l.other and l.other:GetAddress() or 0,friend and 1 or 0,25},"-")}
 end
 
 local function restore(s,key)
@@ -482,10 +482,80 @@ local function parcels(l,c,action)
     return table.concat({undo and "returned" or "parcels",moved,total},":")
 end
 
+-- VehicleType on the defaults returned by GetVehiclesInGame, build 27519596.
+-- These are not array indices. 22 is an Escada configuration, not a vehicle.
+local spawnTypes={
+    [1]="LadaCarNew_C",[2]="MusgoatCar_C",[3]="PoyopaCar_C",[4]="Vehicle_Trailer_C",
+    [5]="CaddieCar_C",[6]="TriClopsCar_C",[7]="PontiacCar_C",[8]="IFACar_C",
+    [9]="C18New_C",[10]="UAZCar_C",[11]="HorizonGTCar_C",[12]="GolfCar_C",
+    [13]="ToiletCar_C",[14]="TractorV2_C",[15]="GermanCompact_C",[16]="FrenchUtility_C",
+    [17]="MuscleCar_C",[18]="JapaneseSporty_C",[19]="NewPoyopa_C",[20]="SpeedleCar_C",
+    [21]="Escada_C",[23]="KaijuG54_C",[24]="Bingo_C",[25]="SuperCube_C",
+    [26]="RemorqueKlaxon_C",[27]="BarrelCar_C",[28]="HoistCar_C",[29]="RotorGT7_C",
+    [30]="LowWheelsType95_C",[31]="Roader_C"
+}
+local function spawnSite(c)
+    -- Match PlayerBase.GetCameraInfo. Remote players replicate their own aim.
+    local camera=c.player.Camera
+    if not valid(camera) then return "nocamera" end
+    local dir=c.player.ForwardCameraVector
+    if c.pc:IsLocalPlayerController() then
+        local manager=c.pc.PlayerCameraManager
+        if not valid(manager) then return "nocamera" end
+        dir=manager:GetActorForwardVector()
+    end
+    if not dir or math.abs(dir.X^2+dir.Y^2+dir.Z^2-1)>0.05 then return "nocamera" end
+    if math.abs(dir.Z)>0.28 then return "horizon" end
+    local pos=camera:K2_GetComponentLocation()
+    local dest={X=pos.X+1000*dir.X,Y=pos.Y+1000*dir.Y,Z=pos.Z+1000*dir.Z}
+    local lib=UE.GetKismetSystemLibrary()
+    local hit,color={},{R=0,G=0,B=0,A=0}
+    for _,other in ipairs(FindAllOf("PlayerControllerBase_C") or {}) do
+        if valid(other) and not same(other,c.pc) and valid(other.PlayerControlled)
+            and near(other.PlayerControlled:K2_GetActorLocation(),dest,480) then return "blocked" end
+    end
+    if lib:LineTraceSingle(c.player,pos,dest,0,false,{},0,{},true,color,color,0) then return "blocked" end
+    local bottom={X=dest.X,Y=dest.Y,Z=dest.Z-375}
+    if not lib:LineTraceSingle(c.player,dest,bottom,0,false,{},0,hit,true,color,color,0)
+        or hit.bStartPenetrating or dest.Z-hit.ImpactPoint.Z<45 then return "horizon" end
+    if hit.ImpactNormal.Z<0.98 then return "blocked" end
+    local floor=hit.ImpactPoint.Z
+    local start={X=dest.X,Y=dest.Y,Z=dest.Z+155}
+    local stop={X=dest.X,Y=dest.Y,Z=floor+190}
+    if lib:BoxTraceSingle(c.player,start,stop,{X=335,Y=175,Z=110},{Pitch=0,Yaw=0,Roll=0},
+        0,false,{},0,{},true,color,color,0) then return "blocked" end
+    local cars=c.pc:GetWorld().GameState.Vehicles or {}
+    for j=1,#cars do
+        if vehicle(cars[j]) and near(cars[j]:K2_GetActorLocation(),dest,680) then return "blocked" end
+    end
+    return nil,dest
+end
+local function spawnVehicle(c,n)
+    if not spawnTypes[n] then return "invalid" end
+    if c.inside then return "exit" end
+    local dbg=c.pc.BP_DebugMenuComponent
+    if not valid(dbg) or not same(dbg["Player Controller Base"],c.pc) then return "nospawner" end
+    local key,now=c.pc:GetAddress(),os.time()
+    if spawnTime[key] and now-spawnTime[key]<3 then return "cooldown" end
+    local reason,dest=spawnSite(c)
+    if reason then return reason end
+    local old=valid(dbg.SpawnedCar) and dbg.SpawnedCar:GetAddress() or 0
+    spawnTime[key]=now
+    -- Use the game's stock assembly path. Never repurpose, detach or move the last car.
+    dbg:Spawn(n,false,true,false,{R=0.86,G=0.89,B=0.94,A=1},false)
+    local result=dbg.SpawnedCar
+    if not vehicle(result) or result:GetAddress()==old or same(result,c.car)
+        or class(result)~=spawnTypes[n] or not same(result:GetWorld(),c.pc:GetWorld())
+        or not near(result:K2_GetActorLocation(),dest,500) then return "unconfirmed" end
+    result:ForceNetUpdate()
+    return "created:"..n
+end
+
 local function apply(c,action,n)
     local s=c.stats
     if s.IsDead or s.IsDying then return "dead" end
-    if action=="money" then
+    if action=="spawn" then return spawnVehicle(c,n)
+    elseif action=="money" then
         if not c.wallet then return "wallet" end
         if not n or n<1 or n>1000000 or n%1~=0 then return "invalid" end
         local before=c.wallet.Money
@@ -519,6 +589,11 @@ end
 -- carry a target object, money amount, file path, address, or executable text.
 local allowed={life=true,food=true,water=true,all=true,protect=true,normal=true,
     service=true,bring=true,fuel=true,spares=true,overhaul=true,fluids=true,finish=true}
+local function decodeCommand(cmd)
+    if allowed[cmd] then return cmd,0 end
+    local id=tonumber(cmd:match("^spawn:([1-9]%d?)$"))
+    if id and spawnTypes[id] then return "spawn",id end
+end
 local vehicleAction={service=true,bring=true,fuel=true,spares=true,cargo=true,overhaul=true,fluids=true,finish=true}
 local function execute(c,action,n)
     local result=apply(c,action,n)
@@ -563,15 +638,17 @@ local function receive(l,row)
             if received=="on" then guestProtection=true elseif received=="off" then guestProtection=false end
         end
     elseif l.role=="host" and l.peer and channel and key==channel and tonumber(who)==l.other.PlayerId
-        and allowed[cmd] and not seen[id] then
+        and not seen[id] then
+        local action,n=decodeCommand(cmd)
+        if not action then return end
         seen[id]=true
         local c=context(l,true)
         local result="left"
         if c then
-            if vehicleAction[cmd] and not c.car then
+            if vehicleAction[action] and not c.car then
                 result="nocar"
             else
-                local ok,out=pcall(execute,c,cmd,0)
+                local ok,out=pcall(execute,c,action,n)
                 result=ok and out or "failed"
                 if not ok then print("[Roadside] "..tostring(out).."\n") end
             end
@@ -617,12 +694,12 @@ local function command(l,c,action,n,id,friend)
     if action=="boxes" or action=="cargo" or action=="unboxmove" then
         return parcels(l,c,action)
     end
-    if not allowed[action] then return "invalid" end
+    if not allowed[action] and not (action=="spawn" and spawnTypes[n]) then return "invalid" end
     if l.role=="guest" then
         if not channel or not l.other then return "locked" end
         if pending then return "waiting" end
         local short=id:sub(1,8)
-        send(l,channel,short,action)
+        send(l,channel,short,action=="spawn" and "spawn:"..n or action)
         pending={id=short,time=os.time()}
         return "waiting"
     end
@@ -799,4 +876,4 @@ LoopInGameThreadWithDelay(160,function()
         if not good then logError(why) end
     end
 end)
-print("[Roadside] Co-op 2.4 ready\n")
+print("[Roadside] Co-op 2.5 ready\n")

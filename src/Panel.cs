@@ -72,14 +72,54 @@ partial class Roadside {
             stats.Children.Add(new Button{Tag=new[]{"life","food","water"}[i],Height=78,Content=stack,Margin=new Thickness(4,0,4,0)});
         }
         actions=stats.Children.Cast<Button>().Concat(new[]{B("All"),B("Protect"),B("Plus"),B("Fast"),B("Bring"),B("Repair"),B("Spares"),B("Fuel"),B("Share"),
-            B("Boxes"),B("Cargo"),B("UndoBoxes"),B("Overhaul"),B("Finish"),B("Fluids")}).ToArray();
+            B("Boxes"),B("Cargo"),B("UndoBoxes"),B("Overhaul"),B("Finish"),B("Fluids"),B("Spawn")}).ToArray();
         B("Self").Click+=(s,e)=>SelectTarget(false);
         B("Friend").Click+=(s,e)=>SelectTarget(true);
         foreach(var b in actions)b.Click+=Click;
         InitNavigation();
+        InitSpawn();
         Offline("wait");
         timer.Interval=TimeSpan.FromMilliseconds(50);
         timer.Tick+=(s,e)=>Tick();
+    }
+    // Index is the game's CarEnum value. Entry 22 is a configuration only.
+    static readonly string[] vehicleNames={
+        null,"Dada · Lada","Musgoat","Poyopa","Прицеп · TrailerBase","Kart","TriClops","Bonphiac · Pontiac",
+        "IFA","C18","UAZ","GTR · Horizon GT","Golf","Toilet","Tractor","German Compact",
+        "French Utility","Muscle Car","Japanese Sporty","Peak · New Poyopa","Speedle","Escada",null,"Kaiju G54",
+        "Bingo","Super Cube","Прицеп · Remorque 2000","Barrel Car","Hoist Car","Rotor GT7","Type 95","Roder · Roader"
+    };
+    bool spawnVisible;
+    int modelId;
+    void InitSpawn(){
+        var grid=Get<Panel>("ModelButtons");
+        foreach(int id in Enumerable.Range(1,vehicleNames.Length-1).Where(i=>vehicleNames[i]!=null)
+            .OrderBy(i=>vehicleNames[i],StringComparer.OrdinalIgnoreCase)){
+            var button=new Button{Content=vehicleNames[id],Tag=id,Height=30,Margin=new Thickness(3,2,3,2),FontSize=13};
+            button.Click+=(s,e)=>SelectModel((int)((Button)s).Tag);
+            grid.Children.Add(button);
+        }
+        T("SpawnCount").Text=grid.Children.Count+" моделей";
+        B("SpawnToggle").Click+=(s,e)=>ToggleSpawn();
+        SelectModel(11);
+    }
+    void SelectModel(int id){
+        modelId=id;
+        foreach(Button button in Get<Panel>("ModelButtons").Children){
+            bool selected=(int)button.Tag==id;
+            button.Foreground=selected?Green:Brushes.White;
+            button.Background=ColorOf(selected?"#304333":"#232C38");
+            button.Content=(selected?"✓  ":"")+vehicleNames[(int)button.Tag];
+        }
+        B("Spawn").Content="Создать  ·  "+vehicleNames[id];
+    }
+    void ToggleSpawn(){
+        if(mapVisible)ToggleMap();
+        spawnVisible=!spawnVisible;
+        Get<StackPanel>("MainPage").Visibility=spawnVisible?Visibility.Collapsed:Visibility.Visible;
+        Get<StackPanel>("SpawnPage").Visibility=spawnVisible?Visibility.Visible:Visibility.Collapsed;
+        B("SpawnToggle").Content=spawnVisible?"К панели":"Спавн авто";
+        nextPoll=0;
     }
     void Minimize(){
         ui.WindowState=WindowState.Minimized;
@@ -118,8 +158,14 @@ partial class Roadside {
         B("Share").Content=shared?"Команды в чате  ·  вкл":"Команды в чате  ·  выкл";
         B("Bring").Content=friend?"Вызвать к напарнику":"Вызвать ко мне";
         B("Boxes").Content=friend?"К напарнику":"Ко мне";
-        bool parcels=token.EndsWith("-23",StringComparison.Ordinal) && !legacy;
-        T("ParcelHint").Text=connected&&!parcels?"Перезапустите игру для версии 2.4":
+        bool spawn=token.EndsWith("-25",StringComparison.Ordinal) && !legacy;
+        bool parcels=spawn || (token.EndsWith("-23",StringComparison.Ordinal) && !legacy);
+        T("SpawnHint").Text=!connected?"Загрузите поездку для создания транспорта.":
+            !spawn?"Перезапустите игру с модом Roadside 2.5.":
+            role=="guest"&&!shared?"Хост должен включить «Команды в чате».":
+            inside?(friend?"Пусть напарник выйдет из машины.":"Для спавна выйдите из машины."):
+            friend?"Транспорт появится перед напарником. Нужна ровная площадка.":"Встаньте на открытом месте и смотрите на горизонт.";
+        T("ParcelHint").Text=connected&&!parcels?"Перезапустите игру для версии 2.5":
             role=="guest"?"Попросите хоста перенести заказ":inside?"Остановите машину для выгрузки":"Закрытые заказы  ·  8–100 м";
         T("WalletTitle").Text=friend?"Кошелёк на ПК напарника":"Кошелёк";
         foreach(var b in actions){
@@ -127,6 +173,7 @@ partial class Roadside {
             bool can=free && (role!="guest" || shared || act=="money");
             if(act=="share")can&=role=="host" && hasPeer;
             if(act=="bring")can&=car&&!inside;
+            if(act=="spawn")can&=spawn&&!inside;
             if(act=="service")can&=car&&!legacy;
             if(act=="overhaul" || act=="fluids" || act=="finish")can&=car && canOverhaul && !legacy;
             if(act=="spares")can&=car&&!inside&&!legacy&&canSupply;
@@ -214,7 +261,7 @@ partial class Roadside {
         T("Car").ToolTip=name;
         if(data.Length==18)ReadNavigation(data[17]);
         T("CarHint").Text=!car?(friend?"Пусть напарник сядет за руль нужной машины.":"Сядьте за руль нужной машины хотя бы один раз."):
-            !canOverhaul?"Для полного ремонта перезапустите игру с модом 2.4.":
+            !canOverhaul?"Для полного ремонта перезапустите игру с модом 2.5.":
             "Вода  "+Level(details[4])+"      ·      Масло  "+Level(details[5])+"      ·      Топливо  "+Level(details[6]);
         Enabled();
         string[] code=data[1].Split(':');
@@ -231,6 +278,18 @@ partial class Roadside {
             case "on":Feedback("Включена защита здоровья, сытости и воды.",Green);return;
             case "off":Feedback("Защита отключена.",Green);return;
             case "brought":Feedback("Команда перемещения отправлена машине.",Green);return;
+            case "created":
+                int id;
+                if(code.Length==2 && int.TryParse(code[1],out id) && id>0 && id<vehicleNames.Length && vehicleNames[id]!=null)
+                    Feedback("Транспорт создан — "+vehicleNames[id]+".",Green);
+                else Feedback("Проверьте транспорт перед персонажем.",Dim);
+                return;
+            case "horizon":Feedback("Смотрите на горизонт. Выберите ровную площадку в 10 м впереди.",Amber);return;
+            case "blocked":Feedback("Место занято или склон слишком крутой. Выберите другую площадку.",Amber);return;
+            case "cooldown":Feedback("Между созданиями транспорта подождите 3 секунды.",Dim);return;
+            case "nocamera":Feedback("Камера ещё не готова. Дождитесь загрузки персонажа.",Amber);return;
+            case "nospawner":Feedback("Игра ещё не подготовила создание транспорта.",Amber);return;
+            case "unconfirmed":Feedback("Создание не подтверждено. Осмотритесь перед повтором.",Amber);return;
             case "parcels":case "returned":
                 if(code.Length==3)Feedback((code[0]=="parcels"?"Перенесено коробок — ":"Возвращено коробок — ")+
                     code[1]+" из "+code[2]+".",code[1]==code[2]?Green:Amber);
@@ -275,6 +334,7 @@ partial class Roadside {
         var b=(Button)sender;
         string act=(string)b.Tag;
         amount=0;
+        if(act=="spawn")amount=modelId;
         if(act=="money"){
             var box=Get<TextBox>("Amount");
             if(b==B("Fast"))amount=100000;

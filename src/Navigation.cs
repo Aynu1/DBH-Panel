@@ -64,6 +64,7 @@ partial class Roadside {
         ClearNavigation("wait");
     }
     void ToggleMap(){
+        if(spawnVisible)ToggleSpawn();
         mapVisible=!mapVisible;
         Get<StackPanel>("MapPage").Visibility=mapVisible?Visibility.Visible:Visibility.Collapsed;
         Get<StackPanel>("ControlsPage").Visibility=mapVisible?Visibility.Collapsed:Visibility.Visible;
@@ -78,7 +79,7 @@ partial class Roadside {
         ShowGuidance();
     }
     void ClearNavigation(string reason){
-        string msg=reason=="upgrade"?"Перезапустите игру для загрузки мода 2.4.":
+        string msg=reason=="upgrade"?"Перезапустите игру для загрузки мода 2.5.":
             reason=="crowd"?"Поиск доступен в одиночной игре и вдвоём.":
             reason=="missing"?"Не удалось прочитать положение игрока.":"Загрузите поездку для поиска машин.";
         if(!haveFix && msg==navNote)return;

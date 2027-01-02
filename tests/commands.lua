@@ -60,11 +60,17 @@ end
 function FName(s)return s end
 function LoopInGameThreadWithDelay(_,fn)tick=fn end
 local ground={LineTraceSingle=function(self,player,a,b,channel,complex,ignore,debug,hit)
+    if a.X~=b.X or a.Y~=b.Y then return self.wall end
     assert(a.Z>b.Z and channel==0 and not complex)
     hit.ImpactPoint={Z=-60}
     hit.ImpactNormal={Z=self.steep and 0.1 or 1}
     return not self.void
 end}
+ground.BoxTraceSingle=function(self,player,start,stop,size)
+    assert(start.Z>=stop.Z and size.X>=300 and size.Y>=150)
+    self.target=start
+    return self.occupied
+end
 package.preload.UEHelpers=function()return {GetPlayerController=function()return pc end,GetKismetSystemLibrary=function()return ground end}end
 io.open=function(file,mode)
     return {read=function()return request end,write=function(_,s)reply=s:gsub("\n$","");return true end,close=function()return true end}
@@ -93,6 +99,63 @@ run("all","restored");assert(stats.Hunger==120 and stats.Thirst==80 and stats.se
 run("protect","on");assert(stats.NoHunger and stats.NoThirst and stats.NoLife)
 run("normal","off");assert(not stats.NoHunger and not stats.NoThirst and not stats.NoLife)
 run("bring","nocar",0,0,0)
+local carNames={"LadaCarNew","MusgoatCar","PoyopaCar","Vehicle_Trailer","CaddieCar","TriClopsCar","PontiacCar","IFACar",
+    "C18New","UAZCar","HorizonGTCar","GolfCar","ToiletCar","TractorV2","GermanCompact","FrenchUtility","MuscleCar",
+    "JapaneseSporty","NewPoyopa","SpeedleCar","Escada",false,"KaijuG54","Bingo","SuperCube","RemorqueKlaxon","BarrelCar",
+    "HoistCar","RotorGT7","LowWheelsType95","Roader"}
+local function prepareSpawner(controller,aim)
+    local player=controller.PlayerControlled
+    player.Camera=object{K2_GetComponentLocation=function()return {X=10,Y=20,Z=105} end}
+    player.ForwardCameraVector=aim
+    controller.GetWorld=pc.GetWorld
+    local d=controller.BP_DebugMenuComponent or object{}
+    controller.BP_DebugMenuComponent=d
+    d["Player Controller Base"]=controller
+    d.count=0
+    function d:Spawn(model,rust,polish,metal,color,tuning)
+        assert(not rust and polish and not metal and color.A==1 and not tuning)
+        self.count=self.count+1
+        if self.fail then return end
+        local site=ground.target
+        self.SpawnedCar=object{name=carNames[model].."_C",IsA=car.IsA,GetWorld=car.GetWorld,
+            K2_GetActorLocation=function()return {X=site.X,Y=site.Y,Z=105} end}
+    end
+    return d
+end
+local menu=prepareSpawner(pc,{X=1,Y=0,Z=0})
+local aim={X=0,Y=1,Z=0}
+pc.PlayerCameraManager=object{GetActorForwardVector=function()return aim end}
+local clock=os.time
+local now=clock()
+os.time=function()return now end
+run("spawn","invalid",0)
+run("spawn","invalid",22)
+run("spawn","invalid",32)
+pc.Vehicle=car;run("spawn","exit",11);pc.Vehicle=nil
+aim={X=0,Y=0,Z=-1};run("spawn","horizon",11);aim={X=0,Y=1,Z=0}
+ground.steep=true;run("spawn","blocked",11);ground.steep=false
+ground.void=true;run("spawn","horizon",11);ground.void=false
+ground.wall=true;run("spawn","blocked",11);ground.wall=false
+ground.occupied=true;run("spawn","blocked",11);ground.occupied=false
+assert(menu.count==0)
+for id,model in ipairs(carNames) do
+    if model then
+        now=now+4
+        run("spawn","created:"..id,id)
+        assert(menu.SpawnedCar.name==model.."_C" and ground.target.X==10 and ground.target.Y==1020)
+        tick()
+    end
+end
+run("spawn","cooldown",11)
+assert(menu.count==30 and not pc.LastCarDrive)
+now=now+4
+state.Vehicles={menu.SpawnedCar}
+run("spawn","blocked",11)
+state.Vehicles=nil
+menu.fail=true;run("spawn","unconfirmed",11);menu.fail=false
+assert(menu.count==31)
+os.time=clock
+print("All 30 vehicle types, sight line, slope, blocked site, duplicate and unconfirmed spawn checks passed")
 pc.LastCarDrive=car
 run("bring","changed",0,0,1)
 run("bring","brought");assert(math.abs(car.pos.X-10)<0.001 and car.pos.Y==720 and car.pos.Z==110)
@@ -294,6 +357,10 @@ assert(remoteStats.Life==100)
 run("money","wallet",50,0,0,1)
 peer.PlayerControlled.K2_GetActorLocation=pc.PlayerControlled.K2_GetActorLocation
 peer.GetControlRotation=pc.GetControlRotation
+local otherMenu=prepareSpawner(peer,{X=-1,Y=0,Z=0})
+run("spawn","created:23",23,0,0,1)
+assert(ground.target.X==-990 and otherMenu.count==1 and pc.LastCarDrive==car)
+run("spawn","expired",9,0,0,0)
 local friendOrder=packageBox(2500)
 friendOrder.LastPlayerState=them
 run("boxes","parcels:1:1",0,0,0,1)
@@ -327,6 +394,7 @@ local function client(action,expect,amount)
 end
 client("poll","ready")
 client("food","locked")
+client("spawn","locked",11)
 client("money","paid",77)
 assert(guestWallet.Money==87 and wallet.Money==600 and #chat==0)
 run("share","shared")
@@ -363,6 +431,19 @@ client("overhaul","waiting")
 run("poll","ready")
 client("poll","overhaul:2:1:1:1:1:1:3:3")
 peer.Vehicle=nil
+now=clock()+5
+os.time=function()return now end
+client("spawn","invalid",22)
+client("spawn","waiting",29)
+local requestRow=chat[#chat]
+run("poll","ready")
+client("poll","created:29")
+assert(otherMenu.count==2 and otherMenu.SpawnedCar.name=="RotorGT7_C")
+now=now+5
+chat[#chat+1]=requestRow
+run("poll","ready")
+assert(otherMenu.count==2)
+os.time=clock
 run("stop","stopped")
 client("food","locked")
 run("share","shared")

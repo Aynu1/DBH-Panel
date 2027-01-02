@@ -52,7 +52,22 @@ if (!$ui.FindName('CarHint').Text.Contains('39%')) {throw 'Missing fluid level'}
 Test-PanelButtons 't|ready|2-23|85|50|100|100|Lada_C|1|0|88|guest|0|0|0|0|100:1:3:1:39:12:80' @() @('Overhaul','Fluids','Finish')
 Test-PanelButtons 't|overhaul:42:1:1:1:1:4:0:0|2-23|85|50|100|100|Lada_C|1|0|88|guest|0|1|0|0|100:4:0:0:100:100:100' @('Overhaul','Fluids','Finish') @('Bring')
 if (!$ui.FindName('Feedback').Text.Contains('42')) {throw 'Missing service result'}
+Test-PanelButtons 't|ready|2-23|85|50|100|100|-|0|0|0|solo|0|0|0|0|-:-:-:0:-:-:-' @('SpawnToggle') @('Spawn')
+Test-PanelButtons 't|ready|2-25|85|50|100|100|-|0|0|0|solo|0|0|0|0|-:-:-:0:-:-:-' @('Spawn','Boxes') @('Bring')
+$t.GetMethod('ToggleSpawn',$flags).Invoke($obj,@())
+$models=$ui.FindName('ModelButtons').Children
+if($models.Count -ne 30 -or $ui.FindName('SpawnPage').Visibility -ne 'Visible') {throw 'Vehicle list not shown'}
+if(($models | Where-Object Tag -eq 22) -or ($models.Tag | Sort-Object -Unique).Count -ne 30) {throw 'Invalid vehicle IDs'}
+$model=$models | Where-Object Tag -eq 23
+$model.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+if (!$ui.FindName('Spawn').Content.Contains('Kaiju')) {throw 'Wrong selected model'}
+Test-PanelButtons 't|ready|2-25|85|50|100|100|Lada_C|1|0|88|host|1|0|0|0|100:1:3:0:39:12:80' @('Fuel') @('Spawn')
+Test-PanelButtons 't|ready|2-25|85|50|100|100|-|0|0|0|guest|0|0|0|0|-:-:-:0:-:-:-' @() @('Spawn')
+Test-PanelButtons 't|created:23|2-25|85|50|100|100|-|0|0|0|guest|0|1|0|0|-:-:-:0:-:-:-' @('Spawn') @('Bring')
+if (!$ui.FindName('Feedback').Text.Contains('Kaiju')) {throw 'Missing spawn confirmation'}
 $t.GetMethod('ToggleMap',$flags).Invoke($obj,@())
+if($ui.FindName('SpawnPage').Visibility -ne 'Collapsed' -or $ui.FindName('MapPage').Visibility -ne 'Visible'){throw 'Spawn and map page conflict'}
+'Vehicle catalogue, model selection, permissions and map switching passed'
 $base='t|ready|22-123-456|90|75|100|100|Lada_C|1|0|88|solo|0|0|0|0|100:4:0|'
 $origin='N,123,0,0,0'
 $target='V,55,GolfCar_C,877,50000,5000'
